@@ -1,12 +1,14 @@
-# Project Whitepaper — Nigerian Data Subscription Platform
+# OmooData — Project Whitepaper
 
-*Version 1.0 · 12 December 2026 · Name and brand identity intentionally undecided — this document defines the project itself.*
+**Data sharp-sharp, refund sharp-sharp.**
+
+*Version 1.2 · 13 December 2026 · Nigerian data subscription (VTU) platform. Name, logo and banner chosen 13 Dec 2026; domain, CAC and social handles still to confirm.*
 
 ---
 
 ## 1. Executive Summary
 
-This project is a Nigerian data subscription (VTU) platform built for **everyone** — students, workers, families, businesses, and resellers — that sells mobile data (and later airtime, electricity, cable TV, and exam PINs) for MTN, Airtel, Glo, and T2 (formerly 9mobile).
+This project is a Nigerian data subscription (VTU) platform built for **everyone** — students, workers, families, businesses, and resellers — that sells mobile data (and later airtime, electricity, cable TV, and exam PINs) for MTN, Airtel, and T2 (formerly 9mobile) at launch. Glo is deliberately cancelled at launch (thin margin) and returns as an update after the platform reaches a certain customer number and/or finds a cheaper Glo source.
 
 It is not another clone of the hundreds of existing VTU websites. The existing market competes almost entirely on small price differences while sharing the same failures: debited accounts with no data delivered, long "pending" delays, refunds that require chasing support, forced wallet funding, confusing plan types, and lookalike scam sites that destroy trust.
 
@@ -34,7 +36,7 @@ Orders sit at "pending" for minutes or hours with no status visibility. The cust
 On most platforms, getting money back means messaging a WhatsApp number, waiting for a human, and hoping. Many users simply give up and absorb the loss — and never trust that platform again.
 
 ### 2.4 The wallet trap
-Most VTU sites force users to register and pre-fund a wallet before buying. Balances get stuck, small leftover amounts are abandoned, and first-time buyers face friction exactly when they need data urgently. Worse, scam sites exploit wallet funding: collect deposits, then disappear.
+Most VTU sites force users to pre-fund a wallet before buying. Balances get stuck, small leftover amounts are abandoned, and first-time buyers face friction exactly when they need data urgently. Worse, scam sites exploit wallet funding: collect deposits, then disappear.
 
 ### 2.5 Confusing plans
 SME data, corporate gifting, direct data, night plans, validity periods, rollover rules — users cannot tell what they're buying, why two "1GB" plans differ in price, or which is best value. Data "vanishing" complaints exceeded 23,000 in six months of 2026, partly because users don't understand what they bought.
@@ -70,7 +72,7 @@ Many users are more comfortable in Pidgin, Hausa, Yoruba, or Igbo. **Fix:** mult
 Clone sites load slowly and eat data on low-end Android/2G-3G. **Fix:** ultra-light pages; the site respects the user's data.
 
 ### 2.16 Account recovery wahala
-Forgotten passwords and changed numbers lock users out of wallets. **Fix:** recovery via WhatsApp/SMS OTP, no email-only traps.
+Forgotten passwords and changed numbers lock users out of wallets. **Fix:** account creation requires name + phone/email + password before access; login is always with that password; OTP is used only for password recovery (forgot password → code → new password), no email-only traps.
 
 ---
 
@@ -83,7 +85,7 @@ A platform engineered around seven solutions, one per problem:
 | Failed transactions | **Auto-refund guarantee** — failed delivery triggers an automatic refund within minutes, with notification. No ticket, no chasing. |
 | Invisible delays | **Live transaction tracker** — every order has a status page: paid → processing → delivered / failed → refunded, with timestamps. |
 | Refund fights | Refunds are automatic and provable; support handles exceptions, not routine failures. |
-| Wallet trap | **Full login wall, no forced pre-funding** (Ahmed, 13 Dec 2026) — users log in (phone OTP or email) before anything shows, but can pay per order by card/transfer; wallet stays optional, never a condition of buying. Supersedes guest checkout. |
+| Wallet trap | **Full login wall, no forced pre-funding** (Ahmed, 13 Dec 2026) — users create an account (name + phone/email + password) and log in with their password before anything shows; OTP is only for password recovery; they can still pay per order by card/transfer; wallet stays optional, never a condition of buying. Supersedes guest checkout. |
 | Confusing plans | **Plain-language plans** — type explained, validity, price per GB, balance-check code, "best for" labels, cross-network comparison. |
 | No trust | **Trust by design** — CAC-registered business, receipts for every order, public success-rate and delivery-time stats, real human support. |
 | Provider latency / duplicate delivery | **One provider only (Ahmed, 13 Dec 2026):** two providers risk duplicate transactions when latency makes a timed-out order deliver late after a failover retry also delivers — user gets double, platform pays double. Single, most-reliable provider chosen by Phase 0 testing; safe retry rules (idempotency keys, status check before any retry, retry only on explicit failure — never on ambiguous timeout); if delivery cannot be confirmed, auto-refund to source. Trade-off accepted: provider downtime pauses sales (with honest status + auto-refunds) rather than risking duplicates. Revisit only at scale with proven idempotency/status APIs. |
@@ -121,20 +123,20 @@ Marketing rolls out in waves (campus and WhatsApp communities first, because the
 - Registered business identity displayed; real support channel with order-reference lookup.
 
 ### 5.3 Repeat-user layer
-- Optional account + wallet (spend-only balance; top up once, buy many times — also improves margins by reducing per-order gateway fees).
+- Account is required (full login wall); wallet is optional (spend-only balance; top up once, buy many times — also improves margins by reducing per-order gateway fees).
 - Saved numbers/beneficiaries, purchase history, one-tap rebuy.
 - Expiry reminders via WhatsApp/SMS (opt-in); auto-renew only if the user switches it on.
 - **Smart Refill (auto-buy when data runs out):** the platform cannot directly read a user's remaining network data balance — networks don't expose that to resellers — so true "detect exhaustion" from the website alone is not possible. Instead, three opt-in mechanisms approximate it: (1) **scheduled auto-renew** — user picks plan + cycle (e.g. every 7/30 days or on expiry date), paid from wallet; (2) **predicted refill** — based on the user's purchase history and plan size, the platform estimates when data will finish and either auto-buys (if pre-authorized) or sends a one-tap WhatsApp/SMS refill link just before; (3) **Android app usage tracking** (later) — with user permission, the app reads device data-usage stats and triggers refill at a user-set threshold (e.g. 90% used). Safeguards: explicit opt-in, spending cap, pre-charge notification with cancel window, pause/skip anytime, wallet-balance-only (no surprise card charges), instant receipt. This turns "data finished at the worst moment" into "data that refills itself" — a headline differentiator no clone site offers. Underlying it is a **user-pattern engine**: the platform analyses how consistently each person buys (plan size, frequency, network, time of month, beneficiaries, utilities) and understands the user — predicting refill timing, recommending better-value plans ("you buy 1GB five times a month; one 5GB plan saves you ₦X"), timing reminders, and personalizing offers. Data used only to serve the user, never sold.
 - Referral credit for bringing new buyers.
 
 ### 5.4 Comparison & guidance layer
-- Price-per-GB comparison across MTN/Airtel/Glo/T2.
+- Price-per-GB comparison across the launch networks (MTN/Airtel/T2; Glo added in a later update).
 - "Cheapest 30-day plan" finder and plan recommender by usage (light / social / streaming / work).
 - Free utility content: balance-check codes, plan explainers, USSD codes — useful pages that also bring search traffic. **No display ads on the platform** (decided 2026-12-12): ads earn little on Nigerian transactional traffic and undermine the clean, trustworthy experience. Revenue comes from transactions, not advertising.
 
 ### 5.5 Everyday utilities (same trust engine)
 The platform is not just data and airtime — it is the everyday-utilities platform, all running on the same auto-refund, live-tracker, receipt engine:
-- Data and airtime (all networks) — launch services.
+- Data and airtime (MTN/Airtel/T2 at launch; Glo in a later update) — launch services.
 - Electricity tokens (all DisCos) with token delivery tracking and saved meters.
 - Cable TV (DStv/GOtv/Startimes) with smartcard validation before payment and expiry reminders.
 - Exam PINs (WAEC/NECO/JAMB) — seasonal demand spikes, instant PIN delivery.
@@ -169,16 +171,16 @@ Loyal, frequent users earn a special seat: when their data finishes suddenly —
 - **Family subscription & sharing (percentage gifting):** one person creates a Family Circle and adds family members' numbers (any network). The admin chooses a total amount — a data total (e.g. 20GB) or a money budget (e.g. ₦10,000) — and assigns each member a percentage (e.g. Dad 40%, Mum 30%, kids 15% each). The platform does the maths: it converts each percentage into the closest official plan sizes available for that member's network (e.g. 40% of 20GB = 8GB → nearest official plans, shown for approval), then gifts each member their own individual subscription. Nothing is bought as one bundle and split — each share is delivered as that member's own official plan, exactly like gifting data, just calculated and sent in one action. Admin sees the full breakdown before confirming (member, %, plan, price, total), can adjust percentages or plans, and can save it as a monthly recurring family subscription with Smart Refill per member. Members can request a top-up share; admin approves or auto-approve rules apply within caps. **Imperfect matching is fine (Ahmed, 13 Dec):** any leftover change/balance from matching percentages to official plan sizes is credited back into the admin's wallet automatically — shown in the breakdown ("₦137 returned to your wallet") — so no money is ever lost in the rounding. Full visibility: who received what, when, remaining budget; members see only their own. Same model extends to roommates, staff teams, and small businesses.
 - Free utility tools (cheapest-plan calculator, USSD codes, network-status page) that bring search traffic.
 
-### 5.9 Customer support chat bar
-A visible support chat bar on every page (and in the app), because help must be one tap away — never buried in a footer:
-- Opens an in-platform chat: instant automated answers for common issues (order status, refund status, plan help) with the user's latest order automatically attached, so they never have to explain or find a reference number.
+### 5.9 Customer support chat
+A small, minimizable support chat bubble in the corner of every page (and in the app), because help must be one tap away — never buried in a footer, and never obstructing buying:
+- Tapping it opens an in-platform chat: instant automated answers for common issues (order status, refund status, plan help) with the user's latest order automatically attached, so they never have to explain or find a reference number.
 - One-tap escalation to a human; conversation continues on WhatsApp if the user leaves the site, with full history preserved.
 - Multilingual (English, Pidgin, Hausa, Yoruba, Igbo), voice notes accepted.
-- Support hours and typical response time displayed honestly in the chat bar; loyalty/VIP users get priority queue.
+- Support hours and typical response time displayed honestly in the chat; loyalty/VIP users get priority queue.
 - Every resolved chat ends with a quick rating; support quality metrics feed the public trust stats.
 
 ### 5.10 Admin & operations
-- Dashboard: orders, provider balances, success/failure rates per provider and network, refund queue (exceptions only), daily reconciliation.
+- Dashboard: orders, provider balance, success/failure rates per network, refund queue (exceptions only), daily reconciliation.
 - Alerts: low provider float, provider downtime, failure-rate spikes.
 - Fraud controls: server-side payment verification, rate limiting, abuse pattern monitoring.
 
@@ -186,9 +188,9 @@ A visible support chat bar on every page (and in the app), because help must be 
 
 ## 6. How It Works (Technical Model)
 
-- The platform does not buy data directly from MTN/Airtel/Glo/T2. It integrates **VTU API providers** (candidates include Gsubz, VTpass, ClubKonnect/Nellobyte, Peyflex) who wholesale SME/corporate-gifting data. Each customer order calls a provider API, paid from a funded wallet (**float**) held with that provider.
-- **Routing engine:** for each order, choose the provider by price, recent success rate, and availability per network. On failure or timeout, automatically retry via the next provider before declaring failure.
-- **Refund engine:** if all routes fail, refund the customer automatically (wallet credit instantly; card/transfer refund initiated immediately) and notify them. Every state change is logged and visible on the tracker.
+- The platform does not buy data directly from MTN/Airtel/T2. It integrates **one VTU API provider only** (Ahmed, 13 Dec 2026; candidates Gsubz, VTpass, ClubKonnect/Nellobyte, Peyflex — final choice by Phase 0 testing) who wholesales SME/corporate-gifting data. Each customer order calls that provider's API, paid from the funded **"big pocket" float** held with the provider.
+- **Safe retry rules (no second provider):** two providers risk duplicate delivery and double payment when latency makes a timed-out order deliver late after a failover retry also delivers. So: idempotency keys, status check before any retry, retry only on explicit failure — never on an ambiguous timeout. If delivery cannot be confirmed, auto-refund to source. Trade-off accepted: provider downtime pauses sales honestly (status shown + auto-refunds) rather than risking duplicates.
+- **Refund engine:** on failure, refund the customer automatically to source (wallet back to wallet instantly; card/transfer refund initiated within minutes, bank arrival depends on the bank) and notify them. Every state change is logged and visible on the tracker.
 - **Payments:** collected through CBN-licensed gateways (Paystack / Flutterwave / Monnify). Local card ≈1.5% + ₦100 (₦100 waived under ₦2,500 on Paystack); virtual-account transfer ≈1% capped at ₦300. Payment method strategy matters: transfer and wallet top-ups protect margins on small orders.
 - **Web-first, mobile-fast:** lightweight pages that load on poor connections and cheap Android phones; WhatsApp as a support and notification channel.
 
@@ -201,7 +203,7 @@ A visible support chat bar on every page (and in the app), because help must be 
 - **Explicitly not:** display advertising (see 5.4), selling user data, hidden fees.
 
 ### 7.1 Illustrative economics (estimates, not promises)
-Base case: 3 orders/user/month, ₦900 average order, ~5% net margin, ~₦20k/month lean running costs.
+Base case: 3 orders/user/month, ₦900 average order, ~5% net margin, ~₦20k/month lean running costs. (Caution, 13 Dec margin check: sourcing from Gsubz API at Gsubz-matched retail prices nets only ~3.1–3.6% on MTN/Airtel after gateway fees, so these figures are optimistic until Phase 0 provider testing confirms real margins; launch pricing is settled at Gsubz-matched prices with 0.5%/1% cashback.)
 - Break-even: ~140 active monthly users.
 - 500 users: ~₦52k/month net.
 - 1,000 users: ~₦124k/month net.
@@ -231,7 +233,7 @@ Budget level decision: pending.
 ## 9. Roadmap
 
 **Phase 0 — Validate (Week 1, near-zero spend)**
-Open accounts with 2 API providers; compare live API prices per network/plan; test real purchases (delivery time, failure behaviour, refund speed); margin-check every plan before listing.
+Test candidate API providers (starting with a free Gsubz account), then commit to one provider only; compare live API prices per network/plan; test real purchases (delivery time, failure behaviour, refund speed); margin-check every plan before listing.
 
 **Phase 1 — Launch MVP (Weeks 2–5) — scope locked & approved 2026-12-12**
 Prove the core promise only: full login wall + pay-per-order checkout (data; airtime if provider testing passes), network auto-detect with ported-line override, plain-language plans, wrong-number confirmation, one provider with safe retry/idempotency rules (no duplicate-delivery risk), auto-refund to source within minutes, live tracker + receipt, optional wallet + saved numbers + one-tap rebuy, simple support chat bar (order attached, WhatsApp handoff), ultra-light pages, admin basics (balances, success rates, low-float alerts, daily reconciliation). Soft-launch to a small group; scale only when success ≥99.5%, median delivery <15s, refunds initiated <5 min on real orders.
@@ -244,15 +246,15 @@ Loyalty tiers + Emergency Borrow (only once purchase/repayment history sets safe
 
 Explicitly not at launch: display ads, Emergency Borrow, app, USSD, resellers, betting top-ups, full multilingual human support — parked phases, not deleted ideas. Several features cannot work on day one anyway (predicted refill needs purchase history, borrow needs repayment history, coins need margin data).
 
-Name, logo, and brand identity come after this document is settled — the project stands on its own first.
+Name (OmooData), logo (green circular emblem: big O with orbit ring, SIM chip centre, WiFi signal, Nigeria map/Lagos skyline) and banner/brand board were chosen by Ahmed on 13 Dec 2026 and built into the prototype (login wall, header, settings, receipt, page icon).
 
 ---
 
 ## 10. Compliance & Risk
 
-- **Registration:** CAC business registration (~₦20k business name) and Tax ID before taking public money at scale; needed for gateway KYC and trust.
+- **Registration:** CAC registration is handled later as an update (Ahmed, 13 Dec 2026): launch can start on gateway Starter tiers (verify refund mechanics/caps at signup), with CAC + Tax ID following as the business grows, for gateway KYC and trust.
 - **Payments/wallets:** collect only through CBN-licensed gateways; customer balances spend-only (no withdrawable e-money without a licence). Confirm NCC class-licence applicability and tax treatment with a lawyer/accountant.
-- **Provider risk:** float held with providers; mitigate by splitting across providers, keeping float lean relative to volume, reconciling daily.
+- **Provider risk:** the big-pocket float sits with the single chosen provider; mitigate by keeping float lean relative to volume, daily reconciliation, low-pocket alerts, and honest sales pause + auto-refunds during provider downtime (no failover, to avoid duplicate delivery).
 - **Fraud/chargebacks:** server-side verification, limits, monitoring.
 - **Reputation risk:** one bad launch week can kill trust; soft-launch, honest stats, automatic refunds are the mitigation — and the brand.
 - **Margin risk:** gateway fees can erase profit on tiny orders; price, minimums, and payment-method steering must be margin-checked per plan.
@@ -273,10 +275,11 @@ Name, logo, and brand identity come after this document is settled — the proje
 
 ## 12. Open Decisions
 
-1. Starting budget level (ultra-lean / recommended / comfortable).
-2. Name and brand identity (after this document).
+1. Starting budget level (ultra-lean / recommended / comfortable) — still undecided.
+2. Domain, CAC and social handles for OmooData — to confirm at registration (name, logo and banner are decided).
 3. Final single provider after Phase 0 testing (Ahmed decided one provider, 13 Dec 2026, to avoid duplicate transactions from latency).
 4. Launch communities for the first marketing wave.
+5. WhatsApp premium qualification threshold (which wallet users / plan sizes count as "big dogs").
 
 *This whitepaper is a living document: it will be updated as decisions are made and Phase 0 evidence arrives.*
 
@@ -295,7 +298,7 @@ Name, logo, and brand identity come after this document is settled — the proje
 
 
 ## Login wall decided — 13 Dec 2026 (Ahmed)
-Ahmed chose a **full login wall**: users must log in (phone + OTP or email + password) before anything shows — no prices, buying, wallet, or orders, and no guest bypass. This supersedes guest checkout everywhere in this document (core promise, §3 wallet-trap row, §4, §5.1, §5.6 cashback labels, §5.7/WhatsApp channel wording, §8, §9 Phase 1). Built into the prototype same day, with a minimal login screen (logo, tagline, Phone/Email toggle, fields, one button; explanations behind an info button) after Ahmed said there was too much writing in the login phase.
+Ahmed chose a **full login wall**: users must create an account and log in before anything shows — no prices, buying, wallet, or orders, and no guest bypass. This supersedes guest checkout everywhere in this document (core promise, §3 wallet-trap row, §4, §5.1, §5.6 cashback labels, §5.7/WhatsApp channel wording, §8, §9 Phase 1). Built into the prototype same day, with a minimal login screen (logo, tagline, Phone/Email toggle, fields, one button; explanations behind an info button) after Ahmed said there was too much writing in the login phase.
 
 Consequences carried through:
 - **Wallet stays optional.** Account ≠ forced pre-funding: logged-in users can pay per order by card/transfer. "No wallet trap" survives only in that narrower sense; do not market guest/no-account buying.
@@ -303,3 +306,7 @@ Consequences carried through:
 - **Competitive wedge shifts:** the 13 Dec competitor verdict (nobody combines guest checkout + SME prices + auto-refund to source) no longer describes OmooData. The wedge is now SME prices + auto-refund to source + tracker/receipt + rewards/family/WhatsApp, inside an account. Prices hidden behind login is a known acquisition cost Ahmed accepted when choosing the wall over "login first + Continue as guest".
 - **Trust must be earned at the wall:** since nothing shows before login, the login screen itself carries the trust burden (brand, tagline, minimal writing, info button). Any public price/trust pages would contradict the wall unless Ahmed revisits it.
 - **Receipt/accounts:** paper-style shareable receipt (OMD- reference) and accounts were built into the prototype 13 Dec before the wall decision; with the wall, accounts are now the entry point, not an optional conversion hook.
+
+## Account flow & logo decided — 13 Dec 2026 (Ahmed)
+- **Account creation:** name + phone/email + password are required before any access. Login is always with that password. **OTP is used only for password recovery** (forgot password → 6-digit code → set a new password). This supersedes the earlier phone-OTP login wording above. Built into the prototype the same day, on the same minimal login screen.
+- **Logo:** Ahmed supplied/chose the official logo — green circular emblem (big O with orbit ring, SIM chip centre, WiFi signal, Nigeria map/Lagos skyline) — over three generated options, plus a matching banner/brand board. The banner's "Guest Checkout" tile was corrected to "Secure Account" to match the login wall. Logo is built into the prototype (login wall, header, settings, receipt, page icon).
