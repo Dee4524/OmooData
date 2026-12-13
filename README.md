@@ -38,4 +38,4 @@ Later phases add electricity, cable TV, and exam PINs, loyalty tiers with emerge
 
 Prototype stage. A working front-end prototype with a simulated back end (simulated payments and provider) demonstrates every screen and flow. The production build keeps that design and adds the real provider API, payment gateway, database, security, and reconciliation.
 
-Full project definition, economics, roadmap, and decisions: see [WHITEPAPER.md](WHITEPAPER.md).
+Full project definition and roadmap are maintained privately during development.
