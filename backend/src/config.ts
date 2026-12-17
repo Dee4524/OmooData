@@ -9,6 +9,13 @@ export interface Config {
   otpMaxAttempts: number;
   loginMaxFailures: number;
   loginLockSeconds: number;
+  // Pieces 6-7: TEST MODE ONLY. There is no live gateway/provider wiring
+  // and no real keys in this codebase; loadConfig refuses live modes.
+  paymentsMode: "test";
+  providerMode: "mock";
+  paymentWebhookSecret: string; // test secret for HMAC webhook signing
+  refundInitiateAfterMinutes: number;
+  providerMaxAttempts: number;
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -17,6 +24,21 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (!secret || secret.length < 16) {
     throw new Error("AUTH_TOKEN_SECRET must be set (>=16 chars) in production");
   }
+  const paymentsMode = env.PAYMENTS_MODE ?? "test";
+  if (paymentsMode !== "test") {
+    throw new Error("PAYMENTS_MODE must be 'test': no live gateway keys/wiring yet (review gate)");
+  }
+  const providerMode = env.PROVIDER_MODE ?? "mock";
+  if (providerMode !== "mock") {
+    throw new Error("PROVIDER_MODE must be 'mock': Phase 0 provider test comes before real wiring");
+  }
+  const webhookSecret = env.PAYMENT_WEBHOOK_SECRET_TEST
+    ?? (nodeEnv === "production" ? "" : "test-webhook-secret-dev-only");
+  if (!webhookSecret || webhookSecret.length < 8) {
+    throw new Error("PAYMENT_WEBHOOK_SECRET_TEST must be set (>=8 chars) in production");
+  }
+  const refundMinutes = Number(env.REFUND_INITIATE_AFTER_MINUTES ?? 15);
+  if (!Number.isFinite(refundMinutes) || refundMinutes <= 0) throw new Error("REFUND_INITIATE_AFTER_MINUTES invalid");
   const port = Number(env.PORT ?? 3000);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("PORT invalid");
   return {
@@ -30,5 +52,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     otpMaxAttempts: 5,
     loginMaxFailures: 5,
     loginLockSeconds: 15 * 60,
+    paymentsMode: "test",
+    providerMode: "mock",
+    paymentWebhookSecret: webhookSecret,
+    refundInitiateAfterMinutes: refundMinutes,
+    providerMaxAttempts: 3,
   };
 }
