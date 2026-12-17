@@ -1,0 +1,54 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OmooData — Data sharp-sharp, refund sharp-sharp</title><link rel="icon" href="assets/logo.png"><link rel="stylesheet" href="styles.css"></head>
+<body data-theme="bright">
+<div id="auth" class="auth">
+ <img src="assets/logo.png" alt="OmooData" class="logo"><h1>OmooData</h1><p class="tag">Data sharp-sharp, refund sharp-sharp.</p>
+ <div class="card">
+  <div class="tabs"><button id="tabLogin" class="on">Log in</button><button id="tabSignup">Create account</button></div>
+  <form id="authForm">
+   <label id="nameWrap" hidden>Name<input id="name" autocomplete="name" placeholder="Your name"></label>
+   <label>Phone or email<input id="id" required placeholder="0803… or you@mail.com"></label>
+   <label>Password<input id="pw" type="password" required minlength="8" placeholder="••••••••"></label>
+   <button class="primary" id="authBtn">Log in</button>
+  </form>
+  <button class="link" id="forgot">Forgot password?</button>
+  <form id="otpForm" hidden><label>Recovery code<input id="otp" inputmode="numeric" placeholder="6-digit code"></label><label>New password<input id="newpw" type="password" minlength="8"></label><button class="primary">Reset password</button><p class="muted">Demo code: 123456</p></form>
+  <p class="muted" id="authMsg"></p><p class="mock">Demo — mock data, no real money</p>
+ </div>
+</div>
+
+<div id="app" hidden>
+<header><img src="assets/logo.png" class="logo sm"><div><b>OmooData</b><small id="hello"></small></div><button id="logout" class="link">Log out</button></header>
+<main>
+<section data-page="home" class="page on">
+ <div class="wallet card"><span>Wallet <button class="info" data-info="Wallet is optional. Pay per order by card/transfer, or fund wallet for 1% cashback.">i</button></span><div><b id="bal">₦0</b><button id="eye" aria-label="Show/hide balance">👁</button></div><small id="coins"></small><button class="primary small" id="topup">Fund wallet</button></div>
+ <div class="seg" id="kind"><button data-k="data" class="on">Data</button><button data-k="airtime">Airtime</button></div>
+ <div class="nets" id="nets"></div>
+ <label>Phone number<input id="phone" inputmode="tel" placeholder="0803 123 4567"></label><p id="ported" class="muted"></p>
+ <div id="plans" class="plans"></div>
+ <div class="seg" id="pay"><button data-p="wallet" class="on">Wallet · 1% back</button><button data-p="card">Card/Transfer · 0.5% back</button></div>
+ <p id="cashback" class="muted"></p>
+ <button class="primary" id="buy">Buy now</button>
+ <div class="chips"><span>✓ Refund initiated in minutes</span><span>✓ No forced wallet</span><span>✓ Live tracker</span></div>
+ <h3>Recent</h3><div id="recent"></div>
+</section>
+
+<section data-page="orders" class="page"><h2>Orders</h2><div id="orders"></div><div id="receipt"></div></section>
+
+<section data-page="family" class="page"><h2>Family <button class="info" data-info="Set a total, share by %, we match closest plans per network. Leftover returns to wallet.">i</button></h2>
+ <label>Total data (GB)<input id="famTotal" type="number" value="20" min="1"></label><div id="famMembers"></div>
+ <button class="link" id="famAdd">+ Add member</button><button class="primary" id="famQuote">See split</button><div id="famOut"></div></section>
+
+<section data-page="rewards" class="page"><h2>Rewards</h2><div class="card" id="rew"></div><button class="primary" id="checkin">Daily check-in</button><button class="primary ghost" id="redeem">Redeem 1,000 coins = ₦50</button><p class="muted">Cashback: 0.5% card/transfer · 1% wallet · Glo 0% <button class="info" data-info="Check-in unlocks after ₦10,000 cumulative purchases. 10 coins = ₦0.50. Coins expire in 90 days.">i</button></p></section>
+
+<section data-page="settings" class="page"><h2>Settings</h2>
+ <h3>Theme</h3><div class="seg" id="themes"><button data-t="bright">Bright</button><button data-t="dark">Dark</button><button data-t="sunset">Sunset</button></div>
+ <h3>Language</h3><select id="lang"><option>English</option><option>Hausa</option><option>Fulfulde</option><option>Yoruba</option><option>Igbo</option><option>Nigerian Pidgin</option></select><p class="muted">Full translations at launch; demo UI in English.</p>
+ <div class="card"><b>Support</b><p class="muted">7am–10pm WAT · automated tracker/refunds 24/7</p></div>
+</section>
+</main>
+<nav id="nav"><button data-p="home" class="on">🏠<span>Home</span></button><button data-p="orders">🧾<span>Orders</span></button><button data-p="family">👨‍👩‍👧<span>Family</span></button><button data-p="rewards">🪙<span>Rewards</span></button><button data-p="settings">⚙️<span>Settings</span></button></nav>
+<button id="supportBtn" aria-label="Support">💬</button>
+<div id="support" class="sheet" hidden><b>Support</b><div id="supportLog"><p class="muted">Hi! Ask about an order, refund, or plan.</p></div><form id="supportForm"><input id="supportIn" placeholder="Type…"><button class="primary small">Send</button></form></div>
+<div id="modal" class="modal" hidden><div class="card"><p id="modalText"></p><button class="primary" id="modalOk">OK</button></div></div>
+</div>
+<script src="api.js"></script><script src="app.js"></script></body></html>
