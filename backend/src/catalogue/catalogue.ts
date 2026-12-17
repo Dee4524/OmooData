@@ -1,0 +1,106 @@
+import { ApiError, badRequest, notFound } from "../errors.ts";
+import { marginGuard, type MarginResult, type NetworkCode, type PaymentMethod } from "../money.ts";
+import { detectNetwork, normalizePhone } from "../phone.ts";
+
+export interface Network { code: NetworkCode; name: string; balance_code: string }
+export interface Plan {
+  id: string; network: NetworkCode; name: string;
+  size_mb: number; validity_days: number; plan_type: "SME" | "CG" | "DIRECT";
+  provider_product_code: string; active: boolean;
+}
+export interface PlanPrice {
+  plan_id: string; price_kobo: number; provider_cost_kobo: number;
+  effective_from: string; // ISO; insert-only versioning, never update a price row
+}
+
+export const NETWORKS: Network[] = [
+  { code: "MTN", name: "MTN", balance_code: "*323*4#" },
+  { code: "AIRTEL", name: "Airtel", balance_code: "*323#" },
+  { code: "T2", name: "T2", balance_code: "*228#" },
+  { code: "GLO", name: "Glo", balance_code: "*323#" },
+];
+
+// PLACEHOLDER seed prices/costs pending Phase 0 provider test (real Gsubz
+// prices/speed/refund). Retail anchors from competitor research Dec 2026;
+// provider costs are illustrative so margin guard can be exercised.
+export const SEED_PLANS: Plan[] = [
+  { id: "mtn-1gb-30d", network: "MTN", name: "1GB · 30 days", size_mb: 1024, validity_days: 30, plan_type: "SME", provider_product_code: "PLACEHOLDER-MTN-1GB", active: true },
+  { id: "mtn-5gb-30d", network: "MTN", name: "5GB · 30 days", size_mb: 5120, validity_days: 30, plan_type: "SME", provider_product_code: "PLACEHOLDER-MTN-5GB", active: true },
+  { id: "airtel-1gb-30d", network: "AIRTEL", name: "1GB · 30 days", size_mb: 1024, validity_days: 30, plan_type: "CG", provider_product_code: "PLACEHOLDER-AIRTEL-1GB", active: true },
+  { id: "airtel-10gb-30d", network: "AIRTEL", name: "10GB · 30 days", size_mb: 10240, validity_days: 30, plan_type: "CG", provider_product_code: "PLACEHOLDER-AIRTEL-10GB", active: true },
+  { id: "t2-2gb-30d", network: "T2", name: "2GB · 30 days", size_mb: 2048, validity_days: 30, plan_type: "DIRECT", provider_product_code: "PLACEHOLDER-T2-2GB", active: true },
+  { id: "glo-1gb-30d", network: "GLO", name: "1GB · 30 days", size_mb: 1024, validity_days: 30, plan_type: "CG", provider_product_code: "PLACEHOLDER-GLO-1GB", active: true },
+  { id: "glo-5gb-30d", network: "GLO", name: "5GB · 30 days", size_mb: 5120, validity_days: 30, plan_type: "CG", provider_product_code: "PLACEHOLDER-GLO-5GB", active: true },
+];
+export const SEED_PRICES: PlanPrice[] = [
+  { plan_id: "mtn-1gb-30d", price_kobo: 415_00, provider_cost_kobo: 380_00, effective_from: "2026-12-17T00:00:00.000Z" },
+  { plan_id: "mtn-5gb-30d", price_kobo: 1799_00, provider_cost_kobo: 1690_00, effective_from: "2026-12-17T00:00:00.000Z" },
+  { plan_id: "airtel-1gb-30d", price_kobo: 399_00, provider_cost_kobo: 365_00, effective_from: "2026-12-17T00:00:00.000Z" },
+  { plan_id: "airtel-10gb-30d", price_kobo: 3990_00, provider_cost_kobo: 3750_00, effective_from: "2026-12-17T00:00:00.000Z" },
+  { plan_id: "t2-2gb-30d", price_kobo: 1000_00, provider_cost_kobo: 920_00, effective_from: "2026-12-17T00:00:00.000Z" },
+  { plan_id: "glo-1gb-30d", price_kobo: 399_00, provider_cost_kobo: 385_00, effective_from: "2026-12-17T00:00:00.000Z" },
+  { plan_id: "glo-5gb-30d", price_kobo: 1995_00, provider_cost_kobo: 1930_00, effective_from: "2026-12-17T00:00:00.000Z" },
+];
+
+export class Catalogue {
+  plans = new Map(SEED_PLANS.map((p) => [p.id, { ...p }]));
+  prices: PlanPrice[] = SEED_PRICES.map((p) => ({ ...p }));
+
+  /** Insert-only: a price change is a new version, old rows stay for audit/orders. */
+  addPriceVersion(price: PlanPrice): void {
+    if (!this.plans.has(price.plan_id)) throw notFound();
+    if (!Number.isInteger(price.price_kobo) || !Number.isInteger(price.provider_cost_kobo)) {
+      throw badRequest("PRICE_MUST_BE_KOBO");
+    }
+    this.prices.push({ ...price });
+  }
+  currentPrice(planId: string, at = new Date()): PlanPrice | null {
+    const eligible = this.prices
+      .filter((p) => p.plan_id === planId && new Date(p.effective_from) <= at)
+      .sort((a, b) => a.effective_from.localeCompare(b.effective_from));
+    return eligible.at(-1) ?? null;
+  }
+  listPlans(network?: string): object[] {
+    return [...this.plans.values()]
+      .filter((p) => p.active && (!network || p.network === network.toUpperCase()))
+      .map((p) => {
+        const price = this.currentPrice(p.id);
+        return {
+          ...p,
+          price_kobo: price?.price_kobo ?? null,
+          price_per_gb_kobo: price ? Math.round((price.price_kobo * 1024) / p.size_mb) : null,
+          cashback_note_key: p.network === "GLO" ? "catalogue.glo_no_cashback" : null,
+        };
+      });
+  }
+  quote(input: { plan_id?: string; recipient_phone?: string; payment_method?: string; override_reason?: string }): object {
+    const plan = input.plan_id ? this.plans.get(input.plan_id) : undefined;
+    if (!plan || !plan.active) throw notFound();
+    const method = (input.payment_method ?? "transfer") as PaymentMethod;
+    if (!["card", "transfer", "wallet"].includes(method)) throw badRequest("PAYMENT_METHOD_INVALID");
+    const price = this.currentPrice(plan.id);
+    if (!price) throw notFound();
+    // Server prices from catalogue, never client amount.
+    const margin: MarginResult = marginGuard({
+      network: plan.network, method,
+      priceKobo: price.price_kobo, providerCostKobo: price.provider_cost_kobo,
+      overrideReason: input.override_reason,
+    });
+    if (margin.status === "blocked") throw new ApiError(422, "MARGIN_BLOCKED", "error.margin_blocked");
+    let recipient: string | null = null;
+    let detected: NetworkCode | null = null;
+    let warningKey: string | null = null;
+    if (input.recipient_phone) {
+      recipient = normalizePhone(input.recipient_phone);
+      if (!recipient) throw badRequest("PHONE_INVALID");
+      detected = detectNetwork(recipient);
+      // Ported numbers: warn, never block. Override remembered per saved number (later piece).
+      if (detected && detected !== plan.network) warningKey = "catalogue.network_mismatch";
+    }
+    return {
+      plan_id: plan.id, network: plan.network, recipient_phone: recipient,
+      detected_network: detected, warning_key: warningKey,
+      payment_method: method, ...margin,
+    };
+  }
+}
