@@ -1,19 +1,19 @@
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],fmt=n=>'₦'+n.toLocaleString();
-let mode='login',net='MTN',kind='data',pay='wallet',plan=null,showBal=true,fam=[{name:'Mum',network:'MTN',pct:40},{name:'Brother',network:'Airtel',pct:30},{name:'Sister',network:'Glo',pct:30}];
+let mode='login',net='MTN',kind='data',pay='wallet',plan=null,showBal=true,fam=[{name:'Mum',phone:'08031234567',network:'MTN',pct:40},{name:'Brother',phone:'08021234567',network:'Airtel',pct:30},{name:'Sister',phone:'08051234567',network:'Glo',pct:30}];
 const modal=t=>{$('#modalText').textContent=t;$('#modal').hidden=false};$('#modalOk').onclick=()=>$('#modal').hidden=true;
 document.addEventListener('click',e=>{if(e.target.classList.contains('info'))modal(e.target.dataset.info)});
 function setMode(m){mode=m;$('#tabLogin').classList.toggle('on',m==='login');$('#tabSignup').classList.toggle('on',m==='signup');$('#nameWrap').hidden=m==='login';$('#authBtn').textContent=m==='login'?'Log in':'Create account'}
 $('#tabLogin').onclick=()=>setMode('login');$('#tabSignup').onclick=()=>setMode('signup');
 $('#authForm').onsubmit=async e=>{e.preventDefault();try{const u=mode==='login'?await Api.login($('#id').value,$('#pw').value):await Api.signup($('#name').value,$('#id').value,$('#pw').value);
  $('#hello').textContent='Hi, '+u.name;$('#auth').hidden=true;$('#app').hidden=false;render()}catch(err){$('#authMsg').textContent=err.message}};
-$('#forgot').onclick=()=>{$('#otpForm').hidden=!$('#otpForm').hidden;$('#authMsg').textContent='Recovery code sent (demo). OTP is only for password recovery.'};
-$('#otpForm').onsubmit=async e=>{e.preventDefault();try{await Api.reset($('#otp').value,$('#newpw').value);modal('Password reset. Log in with new password.');$('#otpForm').hidden=true}catch(err){modal(err.message)}};
-$('#logout').onclick=()=>location.reload();
+$('#forgot').onclick=async()=>{$('#otpForm').hidden=!$('#otpForm').hidden;try{await Api.requestReset($('#id').value)}catch(e){}$('#authMsg').textContent='Recovery code sent. OTP is only for password recovery.'};
+$('#otpForm').onsubmit=async e=>{e.preventDefault();try{await Api.reset($('#id').value,$('#otp').value,$('#newpw').value);modal('Password reset. Log in with new password.');$('#otpForm').hidden=true}catch(err){modal(err.message)}};
+$('#logout').onclick=async()=>{await Api.logout();location.reload()};
 $$('#nav button').forEach(b=>b.onclick=()=>{$$('#nav button').forEach(x=>x.classList.toggle('on',x===b));$$('.page').forEach(p=>p.classList.toggle('on',p.dataset.page===b.dataset.p))});
 function renderWallet(){const w=Api.wallet();$('#bal').textContent=showBal?fmt(w.balance):'₦••••';$('#coins').textContent=w.coins+' coins · '+fmt(w.coins/20)+' value';
  $('#rew').innerHTML=`<b>${w.coins} coins</b><p class="muted">Cumulative purchases ${fmt(w.cumulative)} / ₦10,000 check-in unlock</p><progress max="10000" value="${Math.min(w.cumulative,10000)}" style="width:100%"></progress>`}
 $('#eye').onclick=()=>{showBal=!showBal;renderWallet()};
-$('#topup').onclick=async()=>{await Api.topup(1000);renderWallet();modal('₦1,000 added (demo).')};
+$('#topup').onclick=async()=>{await Api.topup(1000);renderWallet();modal('₦1,000 added'+(Api.mode==='live'?' (test-mode gateway).':' (demo).'))};
 function renderNets(){$('#nets').innerHTML=['MTN','Airtel','T2','Glo'].map(n=>`<button data-n="${n}" class="${n===net?'on':''}">${n}${n==='Glo'?'<br><small>no cashback</small>':''}</button>`).join('');
  $$('#nets button').forEach(b=>b.onclick=()=>{net=b.dataset.n;renderNets();renderPlans()})}
 function renderPlans(){const ps=Api.plans(net,kind);plan=ps[0];$('#plans').innerHTML=ps.map((p,i)=>`<button class="plan ${i===0?'on':''}" data-i="${i}"><b>${p.label}</b><span>${p.sub}</span><br>${fmt(p.price)}</button>`).join('');
@@ -34,20 +34,23 @@ function showReceipt(o){const steps=['Paid','Processing',o.status==='delivered'?
  <div class="tracker">${steps.map(s=>`<span class="done"><i></i>${s}</span>`).join('')}</div>
  <p>Ref: ${o.ref}<br>${o.network} · ${o.plan}<br>To: ${o.phone}<br>Amount: ${fmt(o.amount)}<br>Cashback: ${fmt(o.cashback)}<br>Balance code: *312#</p>
  <span class="stamp">${o.status==='delivered'?'DELIVERED':'REFUND INITIATED'}</span><button class="primary" onclick="window.print()">Download / Share</button></div>`}
-function renderFam(){$('#famMembers').innerHTML=fam.map((m,i)=>`<div class="fam"><label>Name<input data-f="${i}" data-k="name" value="${m.name}"></label>
+function renderFam(){$('#famMembers').innerHTML=fam.map((m,i)=>`<div class="fam"><label>Name<input data-f="${i}" data-k="name" value="${m.name}"></label><label>Phone<input data-f="${i}" data-k="phone" value="${m.phone||''}"></label>
  <label>Network<select data-f="${i}" data-k="network">${['MTN','Airtel','T2','Glo'].map(n=>`<option ${n===m.network?'selected':''}>${n}</option>`).join('')}</select></label>
  <label>%<input type="number" data-f="${i}" data-k="pct" value="${m.pct}"></label></div>`).join('');
  $$('[data-f]').forEach(el=>el.onchange=()=>{fam[+el.dataset.f][el.dataset.k]=el.dataset.k==='pct'?+el.value:el.value})}
-$('#famAdd').onclick=()=>{fam.push({name:'Member',network:'MTN',pct:0});renderFam()};
-$('#famQuote').onclick=()=>{const totalPct=fam.reduce((a,m)=>a+m.pct,0);if(totalPct!==100)return modal('Percentages must total 100%. Now: '+totalPct+'%');
- const q=Api.familyQuote(+$('#famTotal').value,fam),sum=q.reduce((a,m)=>a+m.price,0);
+$('#famAdd').onclick=()=>{fam.push({name:'Member',phone:'08031234567',network:'MTN',pct:0});renderFam()};
+$('#famQuote').onclick=async()=>{const totalPct=fam.reduce((a,m)=>a+m.pct,0);if(totalPct!==100)return modal('Percentages must total 100%. Now: '+totalPct+'%');
+ let q;try{q=await Api.familyQuote(+$('#famTotal').value,fam)}catch(e){return modal(e.message)}const sum=q.reduce((a,m)=>a+m.price,0);
  $('#famOut').innerHTML=q.map(m=>`<div class="row"><span><b>${m.name}</b> · ${m.network}<br><small>${m.pct}% ≈ ${m.gb}GB → ${m.plan}</small></span><span>${fmt(m.price)}<br><small>cashback ${fmt(m.cashback)}</small></span></div>`).join('')
- +`<p><b>Total ${fmt(sum)}</b> · cashback ${fmt(q.reduce((a,m)=>a+m.cashback,0))} (Glo excluded). Leftover returns to wallet.</p><button class="primary" onclick="alert('Demo: family gifts sent (mock).')">Gift all</button>`};
+ +`<p><b>Total ${fmt(sum)}</b> · cashback ${fmt(q.reduce((a,m)=>a+m.cashback,0))} (Glo excluded). Leftover returns to wallet.</p><button class="primary" id="famGift">Gift all</button>`};
+document.addEventListener('click',async e=>{if(e.target.id==='famGift'){try{const g=await Api.familyGift();render();modal(g?'Family gifts sent. Leftover returned to wallet.':'Demo: family gifts sent (mock).')}catch(err){modal(err.message)}}});
 $('#checkin').onclick=async()=>{try{modal('Checked in! Coins: '+await Api.checkin());renderWallet()}catch(e){modal(e.message)}};
 $('#redeem').onclick=async()=>{try{await Api.redeem();renderWallet();modal('₦50 added to wallet.')}catch(e){modal(e.message)}};
 $$('#themes button').forEach(b=>b.onclick=()=>{document.body.dataset.theme=b.dataset.t;localStorage.theme=b.dataset.t});
 $('#lang').onchange=e=>modal(e.target.value+': full translation at launch.');
 $('#supportBtn').onclick=()=>$('#support').hidden=!$('#support').hidden;
-$('#supportForm').onsubmit=e=>{e.preventDefault();const v=$('#supportIn').value;if(!v)return;$('#supportLog').innerHTML+=`<p><b>You:</b> ${v}</p><p class="muted">OmooData: Thanks — human support 7am–10pm WAT. Tracker/refunds run 24/7. (demo)</p>`;$('#supportIn').value=''};
+$('#supportForm').onsubmit=async e=>{e.preventDefault();const v=$('#supportIn').value;if(!v)return;try{await Api.support(v)}catch(err){}$('#supportLog').innerHTML+=`<p><b>You:</b> ${v}</p><p class="muted">OmooData: Thanks — human support 7am–10pm WAT. Tracker/refunds run 24/7. </p>`;$('#supportIn').value=''};
 document.body.dataset.theme=localStorage.theme||'bright';
 function render(){renderWallet();renderNets();renderPlans();renderOrders();renderFam()}
+
+$('#modeLabel').textContent=Api.mode==='live'?'Connected to backend (test mode — no real money)':'Demo — mock data, no real money';

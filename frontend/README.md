@@ -27,3 +27,10 @@ Shapes mirror backend endpoints; money kobo in live mode.
 ## Files
 `index.html` · `styles.css` · `api.js` (mock/live layer) · `app.js` ·
 `assets/logo.png`
+
+## Stage 4 — connected to backend (live mode)
+Backend serves this frontend + `/v1` API on one origin:
+`cd ../omoodata-backend && npm start` → http://127.0.0.1:3000
+`api.js` defaults to LIVE (auth/refresh, catalogue/quote, orders, wallet topup
+test-mode, rewards, family, beneficiaries, support). Mock fallback labelled:
+open `?mock=1` or via `file://`. No real money: gateway/provider are mocks.
