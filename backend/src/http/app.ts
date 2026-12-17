@@ -1,4 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { extname, join, normalize } from "node:path";
 import type { Config } from "../config.ts";
 import { ApiError, badRequest, errorBody, notFound } from "../errors.ts";
 import { AuditLog } from "../audit.ts";
@@ -86,11 +89,43 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   }
 }
 function send(res: ServerResponse, status: number, body: object, requestId: string): void {
-  res.writeHead(status, { "content-type": "application/json", "x-request-id": requestId, ...SECURITY_HEADERS });
+  res.writeHead(status, { "content-type": "application/json", "x-request-id": requestId, ...CORS, ...SECURITY_HEADERS });
   res.end(JSON.stringify(body));
 }
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 const num = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined);
+
+
+// Stage 4: serve the responsive frontend from the same server (one origin,
+// no CORS needed locally; CORS headers below cover split-origin dev).
+const FRONTEND_CANDIDATES = [
+  process.env.FRONTEND_DIR,
+  join(process.cwd(), "..", "omoodata-frontend"),
+  join(process.cwd(), "..", "frontend"),
+  join(process.cwd(), "frontend"),
+].filter(Boolean) as string[];
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript",
+  ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".json": "application/json",
+};
+async function serveStatic(path: string, res: ServerResponse): Promise<boolean> {
+  const rel = path === "/" ? "index.html" : path.slice(1);
+  if (rel.includes("..") || !MIME[extname(rel)]) return false;
+  for (const dir of FRONTEND_CANDIDATES) {
+    const file = join(dir, normalize(rel));
+    if (!file.startsWith(dir) || !existsSync(file)) continue;
+    const body = await readFile(file);
+    res.writeHead(200, { "content-type": MIME[extname(rel)], "cache-control": "no-cache", ...SECURITY_HEADERS });
+    res.end(body);
+    return true;
+  }
+  return false;
+}
+const CORS = {
+  "access-control-allow-origin": process.env.CORS_ORIGIN ?? "*",
+  "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
+  "access-control-allow-headers": "content-type,authorization,idempotency-key,x-device-id",
+};
 
 export function createApp(config: Config, deliverOtp?: OtpDelivery, options: AppOptions = {}): App {
   const now = options.now ?? (() => new Date());
@@ -140,6 +175,10 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
     const path = url.pathname;
     const method = req.method ?? "GET";
     try {
+      if (method === "OPTIONS") { res.writeHead(204, CORS); return res.end(); }
+      if ((method === "GET" || method === "HEAD") && !path.startsWith("/v1") && path !== "/health") {
+        if (await serveStatic(path, res)) return;
+      }
       const isAuthRoute = path.startsWith("/v1/auth/");
       rateLimiter.check(req.socket.remoteAddress ?? "unknown", isAuthRoute);
       // Public: health + auth entry points + signed payment webhook.

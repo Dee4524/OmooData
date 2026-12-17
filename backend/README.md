@@ -387,3 +387,9 @@ See `docs/BETA-READINESS.md`: Phase 0 provider test (₦10k float) →
 gateway test mode → hosting/Postgres + repository swap → human review
 gates → OTP/notifications/Telegram → domain/CAC → float → closed beta
 → gradual launch. Nothing with live keys before the review gates.
+
+## Stage 4 — frontend connected
+Server also serves the responsive frontend (static, `FRONTEND_DIR` env or
+sibling `../omoodata-frontend` / repo `../frontend`) and sends CORS headers
+(`CORS_ORIGIN`, default `*` for dev). One origin locally: `npm start` →
+http://127.0.0.1:3000 (UI) + `/v1/*` (API).
