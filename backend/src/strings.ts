@@ -29,6 +29,10 @@ export const strings: Record<string, string> = {
   "fraud.review_required": "This purchase needs a quick review before it can go through.",
   "fraud.velocity_limit": "Too many purchases in a short time. Please wait and try again.",
   "fraud.account_on_hold": "Your account is on hold. Please contact support.",
+  "error.rate_limited": "Too many requests. Please wait and try again.",
+  "error.body_too_large": "That request is too large.",
+  "family.gift_done": "Family gift done. Leftover went back to your wallet.",
+  "support.reply": "Support replied to your ticket.",
 };
 export function t(key: string): string {
   return strings[key] ?? key;

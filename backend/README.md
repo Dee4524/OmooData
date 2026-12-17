@@ -1,4 +1,4 @@
-# OmooData Backend — Pieces 1–11
+# OmooData Backend — Pieces 1–15
 
 Nigerian data subscription (VTU) platform backend. **Data sharp-sharp, refund sharp-sharp.**
 Pieces 1–8: skeleton/config/settings/audit, auth (login wall), catalogue with
@@ -7,6 +7,11 @@ versioned prices, **ledger core, orders/state machine/tracker, payments
 Pieces 9–11: **rewards (coins/check-in), admin board/float/daily
 reconciliation/Telegram alert stub, fraud velocity/review queue/chargeback
 holds**.
+Pieces 12–15: **family percentage gifting, saved beneficiaries/recent,
+support tickets, notifications outbox stub, airtime catalogue/orders,
+DB repository layer + migration runner, security hardening
+(rate limits/headers/body cap), beta readiness report**
+(`docs/BETA-READINESS.md`, `docs/SECURITY.md`).
 **No real money, no provider/gateway keys, no deployment, no GitHub push.**
 Phase 0 provider test still comes before any real provider integration, and
 live gateway keys are a review gate. `loadConfig` refuses
@@ -20,7 +25,8 @@ Requires Node >= 22.6 (developed on Node 24). No `npm install` needed —
 zero runtime dependencies.
 
 ```bash
-npm test          # 73 tests, node:test
+npm test          # 87 tests, node:test
+npm run migrate:dry   # list migrations + checksums (applies nothing)
 npm start         # http://127.0.0.1:3000
 curl localhost:3000/v1/health
 ```
@@ -209,6 +215,53 @@ new orders until manual release — coins/balance are frozen, not
 confiscated, and refunds **to** the wallet still land. Every case
 decision, hold and chargeback is audited.
 
+
+## Pieces 12–15 design
+
+**12 Family percentage gifting** (`src/family/family.ts`, migration 012).
+Circle members each have a percent (must total 100) and a network
+(ported override allowed). Quote by **total_mb** (share = percent of
+total, closest official plan combination per member, repeats allowed)
+or **budget_kobo** (share = percent of budget, most MB within share).
+Glo members included; their share earns **no cashback** — quote
+cashback is the non-Glo wallet-rate portion only. Execute reserves the
+full budget wallet → `family_prepaid` ledger liability, releases each
+item back to wallet and gifts it through normal wallet checkout
+(fraud/cashback/refunds reuse), then **credits the leftover back to
+the wallet**; idempotent per key, partial status if an item fails.
+Recurring schedules (weekly/monthly) are records + `runDueSchedules()`
+(admin endpoint); no scheduler process runs yet.
+**Beneficiaries** (`src/beneficiaries/`): saved label/phone/network
+with ported override remembered, ownership-checked CRUD, recent
+recipients derived from own orders.
+
+**13 Support + notifications** (`src/support/`, `src/notifications/`,
+migration 013). Tickets with category/order link, message thread,
+status flow (customers resolve/close own; staff reply → pending_user).
+Notifications are an **outbox stub**: queued/logged, deduped,
+`delivery: "stub_no_send"`, `sent_at: null` — no SMS/email/WhatsApp/
+Telegram sender exists. Order-delivered, family-gift and support-reply
+events enqueue.
+
+**14 Airtime + DB layer** (migration 014). Airtime denominations
+₦100/200/500/1000 on all four networks reuse plans/prices/orders/
+checkout/provider/refunds (`kind: "airtime"`, `?kind=airtime`);
+placeholder cost 98% of face value, cashback rules unchanged (none on
+Glo; small card airtime can margin-block). DB layer
+(`src/db/repositories.ts`): repository interfaces, Postgres stubs that
+fail loudly (`DbNotWiredError`), migration listing/checksums/drift
+plan, `scripts/migrate.ts` dry-run CLI. No driver, no live DB.
+
+**15 Security + beta readiness** (`src/security/security.ts`,
+`docs/SECURITY.md`, `docs/BETA-READINESS.md`). Fixed-window rate
+limiting (general 300/min/IP, auth routes 30/min/IP, 429 +
+retry_after), security headers on every response, 64 KB body cap
+(413). Beta report lists exactly what remains needing Ahmed/human/
+Phase 0: provider ₦10k test, gateway account, hosting/Postgres,
+domain/handles, CAC/tax, human review gates, OTP/notification
+delivery, Telegram bot, float, support staffing, front-end wiring,
+closed beta.
+
 ### Endpoints (all behind login wall except webhook)
 
 ```
@@ -240,6 +293,18 @@ POST /v1/admin/fraud/check              staff: dry-run velocity check
 GET|POST /v1/admin/fraud/holds          staff read / admin place hold
 POST /v1/admin/fraud/holds/:id/release  admin/owner
 GET|POST /v1/admin/fraud/chargebacks    staff read / admin record (freezes)
+GET|POST /v1/beneficiaries              saved beneficiaries (+ /recent)
+PATCH|DELETE /v1/beneficiaries/:id
+GET|POST /v1/family/circles             family circles (percents total 100)
+POST /v1/family/circles/:id/quote       total_mb OR budget_kobo quote
+POST /v1/family/circles/:id/gift        execute from wallet, leftover credited
+POST /v1/family/circles/:id/schedules   recurring weekly/monthly record
+GET  /v1/family/schedules · POST /v1/family/schedules/:id/pause|resume|cancel
+POST /v1/admin/family/schedules/run-due admin/owner
+GET|POST /v1/support/tickets            my tickets (+ /:id, /:id/reply, /:id/status)
+GET  /v1/admin/support/tickets          staff queue
+GET  /v1/notifications                  outbox STUB (never sent)
+GET  /v1/catalogue/plans?kind=airtime   airtime denominations
 ```
 
 ## Layout
@@ -265,15 +330,25 @@ src/rewards/rewards.ts   piece 9: check-in coins, lots/expiry, redeem, 1% cap
 src/admin/admin.ts       piece 10: board, float panel, 3-way reconciliation
 src/admin/alerts.ts      piece 10: Telegram alert STUB queue (never sends)
 src/fraud/fraud.ts       piece 11: velocity, review queue, holds, chargebacks
+src/family/family.ts     piece 12: percentage gifting, leftover credit, schedules
+src/beneficiaries/       piece 12: saved beneficiaries + recent recipients
+src/support/support.ts   piece 13: support tickets/messages/status
+src/notifications/       piece 13: notifications outbox STUB (never sends)
+src/db/repositories.ts   piece 14: repository interfaces, Postgres stubs, migrations
+src/security/security.ts piece 15: rate limiting, headers, body cap
+scripts/migrate.ts       migration runner CLI (dry-run; apply needs live Postgres)
 src/http/app.ts          routes + login wall (only framework-coupled file)
 src/server.ts            entry point
-migrations/001..011      Postgres schema (settings/audit, auth, catalogue,
+migrations/001..014      Postgres schema (settings/audit, auth, catalogue,
                          ledger, orders, payments, provider, refunds/wallet,
-                         rewards, admin/reconciliation, fraud)
+                         rewards, admin/reconciliation, fraud, family/
+                         beneficiaries, support/notifications, airtime/db)
 tests/                   money, auth, catalogue, ledger, orders, payments,
                          provider, refunds-wallet, rewards, admin, fraud,
                          http integration (incl. pieces 9-11)
-docs/openapi.json        API contract for pieces 1-11
+docs/openapi.json        API contract for pieces 1-15
+docs/BETA-READINESS.md   finished vs blocked (Ahmed/human/Phase 0 list)
+docs/SECURITY.md         security checklist (done vs beta gates)
 ```
 
 ## Placeholders / not yet / caveats
@@ -297,14 +372,18 @@ docs/openapi.json        API contract for pieces 1-11
 - Rewards values (10/day, +30/+100, 90-day expiry, 1% cap/30-day window)
   and fraud velocity defaults are prototype/starting values, all
   configurable in service config + settings; Ahmed tunes them with real
-  usage data. Family percentage gifting is not built yet.
+  usage data. Airtime cost (98% of face) is a placeholder like data prices.
 - Telegram alerts never send (stub queue); chargebacks are admin-recorded
   only. Real bot/gateway chargeback webhooks are review gates with keys.
 - Cap revenue is delivered-order gross in the window (not net margin);
   if platform revenue stalls, coin awards pause by design.
-- No deployment or GitHub push from this step (parent pushes).
+- No deployment from this step. Notifications/Telegram/OTP delivery are
+  stubs; family schedules need a scheduler process; DB repositories are
+  interfaces + stubs until hosting/Postgres exists.
 
 ## Next pieces
 
-Phase 0 provider test → real provider/gateway integration behind review
-gates → Postgres repository swap → family gifting → deployment.
+See `docs/BETA-READINESS.md`: Phase 0 provider test (₦10k float) →
+gateway test mode → hosting/Postgres + repository swap → human review
+gates → OTP/notifications/Telegram → domain/CAC → float → closed beta
+→ gradual launch. Nothing with live keys before the review gates.

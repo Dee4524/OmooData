@@ -3,9 +3,13 @@ import { marginGuard, type MarginResult, type NetworkCode, type PaymentMethod } 
 import { detectNetwork, normalizePhone } from "../phone.ts";
 
 export interface Network { code: NetworkCode; name: string; balance_code: string }
+export type PlanKind = "data" | "airtime";
 export interface Plan {
   id: string; network: NetworkCode; name: string;
-  size_mb: number; validity_days: number; plan_type: "SME" | "CG" | "DIRECT";
+  kind: PlanKind;
+  size_mb: number; // 0 for airtime
+  face_value_kobo: number | null; // airtime denomination; null for data
+  validity_days: number; plan_type: "SME" | "CG" | "DIRECT";
   provider_product_code: string; active: boolean;
 }
 export interface PlanPrice {
@@ -24,13 +28,13 @@ export const NETWORKS: Network[] = [
 // prices/speed/refund). Retail anchors from competitor research Dec 2026;
 // provider costs are illustrative so margin guard can be exercised.
 export const SEED_PLANS: Plan[] = [
-  { id: "mtn-1gb-30d", network: "MTN", name: "1GB · 30 days", size_mb: 1024, validity_days: 30, plan_type: "SME", provider_product_code: "PLACEHOLDER-MTN-1GB", active: true },
-  { id: "mtn-5gb-30d", network: "MTN", name: "5GB · 30 days", size_mb: 5120, validity_days: 30, plan_type: "SME", provider_product_code: "PLACEHOLDER-MTN-5GB", active: true },
-  { id: "airtel-1gb-30d", network: "AIRTEL", name: "1GB · 30 days", size_mb: 1024, validity_days: 30, plan_type: "CG", provider_product_code: "PLACEHOLDER-AIRTEL-1GB", active: true },
-  { id: "airtel-10gb-30d", network: "AIRTEL", name: "10GB · 30 days", size_mb: 10240, validity_days: 30, plan_type: "CG", provider_product_code: "PLACEHOLDER-AIRTEL-10GB", active: true },
-  { id: "t2-2gb-30d", network: "T2", name: "2GB · 30 days", size_mb: 2048, validity_days: 30, plan_type: "DIRECT", provider_product_code: "PLACEHOLDER-T2-2GB", active: true },
-  { id: "glo-1gb-30d", network: "GLO", name: "1GB · 30 days", size_mb: 1024, validity_days: 30, plan_type: "CG", provider_product_code: "PLACEHOLDER-GLO-1GB", active: true },
-  { id: "glo-5gb-30d", network: "GLO", name: "5GB · 30 days", size_mb: 5120, validity_days: 30, plan_type: "CG", provider_product_code: "PLACEHOLDER-GLO-5GB", active: true },
+  { id: "mtn-1gb-30d", network: "MTN", name: "1GB · 30 days", kind: "data", face_value_kobo: null, size_mb: 1024, validity_days: 30, plan_type: "SME", provider_product_code: "PLACEHOLDER-MTN-1GB", active: true },
+  { id: "mtn-5gb-30d", network: "MTN", name: "5GB · 30 days", kind: "data", face_value_kobo: null, size_mb: 5120, validity_days: 30, plan_type: "SME", provider_product_code: "PLACEHOLDER-MTN-5GB", active: true },
+  { id: "airtel-1gb-30d", network: "AIRTEL", name: "1GB · 30 days", kind: "data", face_value_kobo: null, size_mb: 1024, validity_days: 30, plan_type: "CG", provider_product_code: "PLACEHOLDER-AIRTEL-1GB", active: true },
+  { id: "airtel-10gb-30d", network: "AIRTEL", name: "10GB · 30 days", kind: "data", face_value_kobo: null, size_mb: 10240, validity_days: 30, plan_type: "CG", provider_product_code: "PLACEHOLDER-AIRTEL-10GB", active: true },
+  { id: "t2-2gb-30d", network: "T2", name: "2GB · 30 days", kind: "data", face_value_kobo: null, size_mb: 2048, validity_days: 30, plan_type: "DIRECT", provider_product_code: "PLACEHOLDER-T2-2GB", active: true },
+  { id: "glo-1gb-30d", network: "GLO", name: "1GB · 30 days", kind: "data", face_value_kobo: null, size_mb: 1024, validity_days: 30, plan_type: "CG", provider_product_code: "PLACEHOLDER-GLO-1GB", active: true },
+  { id: "glo-5gb-30d", network: "GLO", name: "5GB · 30 days", kind: "data", face_value_kobo: null, size_mb: 5120, validity_days: 30, plan_type: "CG", provider_product_code: "PLACEHOLDER-GLO-5GB", active: true },
 ];
 export const SEED_PRICES: PlanPrice[] = [
   { plan_id: "mtn-1gb-30d", price_kobo: 415_00, provider_cost_kobo: 380_00, effective_from: "2026-12-17T00:00:00.000Z" },
@@ -42,9 +46,39 @@ export const SEED_PRICES: PlanPrice[] = [
   { plan_id: "glo-5gb-30d", price_kobo: 1995_00, provider_cost_kobo: 1930_00, effective_from: "2026-12-17T00:00:00.000Z" },
 ];
 
+
+// Airtime denominations (placeholder provider cost = 98% of face value,
+// pending Phase 0). Price = face value; cashback rules unchanged
+// (0.5% card/transfer, 1% wallet, NONE on Glo), margin guard still applies
+// (small card airtime may block: gateway fee eats the discount).
+const AIRTIME_DENOMINATIONS_KOBO = [100_00, 200_00, 500_00, 1000_00];
+const AIRTIME_NETWORKS: Array<[NetworkCode, string]> = [
+  ["MTN", "mtn"], ["AIRTEL", "airtel"], ["T2", "t2"], ["GLO", "glo"],
+];
+export const SEED_AIRTIME_PLANS: Plan[] = AIRTIME_NETWORKS.flatMap(([network, slug]) =>
+  AIRTIME_DENOMINATIONS_KOBO.map((face) => ({
+    id: `${slug}-airtime-${face / 100}`,
+    network,
+    name: `₦${face / 100} airtime`,
+    kind: "airtime" as PlanKind,
+    size_mb: 0,
+    face_value_kobo: face,
+    validity_days: 0,
+    plan_type: "DIRECT" as const,
+    provider_product_code: `PLACEHOLDER-${network}-AIRTIME-${face / 100}`,
+    active: true,
+  })),
+);
+export const SEED_AIRTIME_PRICES: PlanPrice[] = SEED_AIRTIME_PLANS.map((plan) => ({
+  plan_id: plan.id,
+  price_kobo: plan.face_value_kobo as number,
+  provider_cost_kobo: Math.round((plan.face_value_kobo as number) * 0.98),
+  effective_from: "2026-12-17T00:00:00.000Z",
+}));
+
 export class Catalogue {
-  plans = new Map(SEED_PLANS.map((p) => [p.id, { ...p }]));
-  prices: PlanPrice[] = SEED_PRICES.map((p) => ({ ...p }));
+  plans = new Map([...SEED_PLANS, ...SEED_AIRTIME_PLANS].map((p) => [p.id, { ...p }]));
+  prices: PlanPrice[] = [...SEED_PRICES, ...SEED_AIRTIME_PRICES].map((p) => ({ ...p }));
 
   /** Insert-only: a price change is a new version, old rows stay for audit/orders. */
   addPriceVersion(price: PlanPrice): void {
@@ -60,15 +94,16 @@ export class Catalogue {
       .sort((a, b) => a.effective_from.localeCompare(b.effective_from));
     return eligible.at(-1) ?? null;
   }
-  listPlans(network?: string): object[] {
+  listPlans(network?: string, kind?: string): object[] {
     return [...this.plans.values()]
-      .filter((p) => p.active && (!network || p.network === network.toUpperCase()))
+      .filter((p) => p.active && (!network || p.network === network.toUpperCase())
+        && (!kind || p.kind === kind.toLowerCase()))
       .map((p) => {
         const price = this.currentPrice(p.id);
         return {
           ...p,
           price_kobo: price?.price_kobo ?? null,
-          price_per_gb_kobo: price ? Math.round((price.price_kobo * 1024) / p.size_mb) : null,
+          price_per_gb_kobo: price && p.size_mb > 0 ? Math.round((price.price_kobo * 1024) / p.size_mb) : null,
           cashback_note_key: p.network === "GLO" ? "catalogue.glo_no_cashback" : null,
         };
       });
@@ -98,7 +133,7 @@ export class Catalogue {
       if (detected && detected !== plan.network) warningKey = "catalogue.network_mismatch";
     }
     return {
-      plan_id: plan.id, network: plan.network, recipient_phone: recipient,
+      plan_id: plan.id, kind: plan.kind, network: plan.network, recipient_phone: recipient,
       detected_network: detected, warning_key: warningKey,
       payment_method: method, ...margin,
     };

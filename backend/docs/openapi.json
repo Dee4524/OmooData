@@ -9,9 +9,9 @@
     }
   },
   "info": {
-    "description": "Login wall: all routes except health, /v1/auth/* entry points and the signature-verified /v1/payments/webhook require a Bearer access token. Money is integer kobo (*_kobo), server-priced from the catalogue; client amounts are ignored. Payments are TEST MODE MOCK, the provider is a MOCK, and Telegram alerts are a STUB queue (never sent): no real money, no live keys. Rewards: check-in unlocks after ₦10,000 cumulative delivered, 10 coins/day +30 at 7-day streak +100 at 30-day, 10 coins = ₦0.50, redeem min 1,000 coins = ₦50, 90-day expiry, ~1% revenue cap. Fraud velocity is checked before order creation (429 review / 403 block or account hold). Errors: {error:{code,message_key,message,request_id}}.",
-    "title": "OmooData API (pieces 1-11)",
-    "version": "0.3.0"
+    "description": "Login wall: all routes except health, /v1/auth/* entry points and the signature-verified /v1/payments/webhook require a Bearer access token. Money is integer kobo (*_kobo), server-priced from the catalogue; client amounts are ignored. Payments are TEST MODE MOCK, the provider is a MOCK, and Telegram alerts are a STUB queue (never sent): no real money, no live keys. Rewards: check-in unlocks after \u20a610,000 cumulative delivered, 10 coins/day +30 at 7-day streak +100 at 30-day, 10 coins = \u20a60.50, redeem min 1,000 coins = \u20a650, 90-day expiry, ~1% revenue cap. Fraud velocity is checked before order creation (429 review / 403 block or account hold). Errors: {error:{code,message_key,message,request_id}}. Family percentage gifting (total_mb or budget_kobo, closest plans per network incl Glo no-cashback share, leftover credited to wallet, recurring schedules), beneficiaries/recent, support tickets, notifications outbox stub (never sent), airtime plans (?kind=airtime) reusing orders. Rate limited (429), security headers, 64KB body cap. See docs/BETA-READINESS.md for what needs Ahmed/human/Phase 0.",
+    "title": "OmooData API (pieces 1-15)",
+    "version": "0.4.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -67,6 +67,24 @@
           }
         ],
         "summary": "Queue a manual test alert in the stub queue (admin/owner). Body: message optional"
+      }
+    },
+    "/v1/admin/family/schedules/run-due": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Admin: run due family schedules once"
       }
     },
     "/v1/admin/float": {
@@ -404,6 +422,24 @@
         "summary": "Expire coin lots past 90 days now (admin/owner); also happens lazily on rewards reads"
       }
     },
+    "/v1/admin/support/tickets": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Staff: all tickets ?status="
+      }
+    },
     "/v1/auth/login": {
       "post": {
         "responses": {
@@ -473,6 +509,92 @@
         "summary": "Signup name + phone|email + password"
       }
     },
+    "/v1/beneficiaries": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Saved beneficiaries; POST label+phone+network override"
+      },
+      "post": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Saved beneficiaries; POST label+phone+network override"
+      }
+    },
+    "/v1/beneficiaries/recent": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Recent recipients from own orders"
+      }
+    },
+    "/v1/beneficiaries/{id}": {
+      "delete": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "PATCH label/network, DELETE beneficiary"
+      },
+      "patch": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "PATCH label/network, DELETE beneficiary"
+      }
+    },
     "/v1/catalogue/networks": {
       "get": {
         "responses": {
@@ -492,7 +614,10 @@
       "get": {
         "responses": {
           "200": {
-            "description": "plans"
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
           }
         },
         "security": [
@@ -500,7 +625,7 @@
             "bearer": []
           }
         ],
-        "summary": "Plans with current versioned price_kobo; ?network=GLO"
+        "summary": "Plans; ?network=MTN&kind=data|airtime (airtime denominations, Glo no cashback)"
       }
     },
     "/v1/catalogue/quote": {
@@ -519,6 +644,200 @@
           }
         ],
         "summary": "Quote: price/cashback/margin guard/network warning. Glo cashback 0."
+      }
+    },
+    "/v1/family/circles": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Family circles; POST members with percents totaling 100"
+      },
+      "post": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Family circles; POST members with percents totaling 100"
+      }
+    },
+    "/v1/family/circles/{id}": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "GET/PATCH circle"
+      },
+      "patch": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "GET/PATCH circle"
+      }
+    },
+    "/v1/family/circles/{id}/gift": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Execute gift from wallet; leftover credited back; idempotency_key required"
+      }
+    },
+    "/v1/family/circles/{id}/quote": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Quote total_mb OR budget_kobo: closest plans, leftover, cashback non-Glo only"
+      }
+    },
+    "/v1/family/circles/{id}/schedules": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create recurring schedule (weekly/monthly)"
+      }
+    },
+    "/v1/family/schedules": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List my family schedules"
+      }
+    },
+    "/v1/family/schedules/{id}/cancel": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Cancel schedule"
+      }
+    },
+    "/v1/family/schedules/{id}/pause": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Pause schedule"
+      }
+    },
+    "/v1/family/schedules/{id}/resume": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Resume schedule"
       }
     },
     "/v1/health": {
@@ -544,6 +863,24 @@
           }
         ],
         "summary": "Current user"
+      }
+    },
+    "/v1/notifications": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Notifications outbox STUB: queued, delivery stub_no_send, sent_at null"
       }
     },
     "/v1/orders": {
@@ -731,7 +1068,7 @@
             "bearer": []
           }
         ],
-        "summary": "Daily check-in (one per WAT day). Body: idempotency_key optional. 403 CHECKIN_LOCKED before ₦10,000 cumulative delivered; 409 CHECKIN_ALREADY_TODAY; cap may reduce/pause award"
+        "summary": "Daily check-in (one per WAT day). Body: idempotency_key optional. 403 CHECKIN_LOCKED before \u20a610,000 cumulative delivered; 409 CHECKIN_ALREADY_TODAY; cap may reduce/pause award"
       }
     },
     "/v1/rewards/redeem": {
@@ -755,7 +1092,7 @@
             "bearer": []
           }
         ],
-        "summary": "Redeem coins to wallet credit via ledger. Body: coins (default 1000, min 1000 = ₦50), idempotency_key required"
+        "summary": "Redeem coins to wallet credit via ledger. Body: coins (default 1000, min 1000 = \u20a650), idempotency_key required"
       }
     },
     "/v1/settings": {
@@ -771,6 +1108,94 @@
           }
         ],
         "summary": "Runtime settings"
+      }
+    },
+    "/v1/support/tickets": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "My support tickets; POST subject+body+category+order_id"
+      },
+      "post": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "My support tickets; POST subject+body+category+order_id"
+      }
+    },
+    "/v1/support/tickets/{id}": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ticket + messages (staff may read any)"
+      }
+    },
+    "/v1/support/tickets/{id}/reply": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Reply; staff reply queues notification stub"
+      }
+    },
+    "/v1/support/tickets/{id}/status": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "login required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Set status; customers resolve/close own only"
       }
     },
     "/v1/wallet": {

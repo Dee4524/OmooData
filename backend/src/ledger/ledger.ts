@@ -24,6 +24,7 @@ export type AccountKind =
   | "refunds_payable"    // credit-normal liability, never negative
   | "owner_funding"      // credit-normal (Ahmed funding the float)
   | "rewards_expense"    // debit-normal NGN expense: coin redemption wallet credit (piece 9)
+  | "family_prepaid"     // credit-normal liability: family gift budget reserved, leftover returns to wallet
   | "coins_issuance";    // debit-normal COINS contra-liability: coins issued, not yet redeemed/expired
 
 const NORMAL: Record<AccountKind, Direction> = {
@@ -40,12 +41,13 @@ const NORMAL: Record<AccountKind, Direction> = {
   owner_funding: "credit",
   rewards_expense: "debit",
   coins_issuance: "debit",
+  family_prepaid: "credit",
 };
 // Protected accounts may never go negative. Platform float/revenue/expense
 // may (float is funded by owner; a negative float is a reconciliation
 // alarm, not a reason to block a customer refund).
 const PROTECTED: ReadonlySet<AccountKind> = new Set([
-  "user_wallet", "user_coins", "refunds_payable", "gateway_clearing", "coins_issuance",
+  "user_wallet", "user_coins", "refunds_payable", "gateway_clearing", "coins_issuance", "family_prepaid",
 ]);
 
 export interface LedgerAccount {
@@ -97,6 +99,7 @@ const SYSTEM_ACCOUNTS: Array<[string, AccountKind, Currency]> = [
   ["platform:owner_funding", "owner_funding", "NGN"],
   ["platform:rewards_expense", "rewards_expense", "NGN"],
   ["platform:coins_issuance", "coins_issuance", "COINS"],
+  ["platform:family_prepaid", "family_prepaid", "NGN"],
 ];
 
 export class Ledger {

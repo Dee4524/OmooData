@@ -30,6 +30,7 @@ export interface Order {
   id: string;
   user_id: string;
   plan_id: string;
+  plan_kind: "data" | "airtime";
   network: NetworkCode;
   recipient_phone: string;
   detected_network: NetworkCode | null;
@@ -121,6 +122,7 @@ export class OrderService {
       id: crypto.randomUUID(),
       user_id: input.user_id,
       plan_id: input.plan_id,
+      plan_kind: (quote.kind as "data" | "airtime") ?? "data",
       network: quote.network as NetworkCode,
       recipient_phone: recipient,
       detected_network: detectNetwork(recipient),

@@ -16,6 +16,11 @@ import { RewardsService, publicCheckin, publicRedemption, type RewardsConfig } f
 import { FraudService, publicCase, publicHold, publicChargeback, type FraudConfig } from "../fraud/fraud.ts";
 import { AdminService, publicReconciliation, type AdminConfig } from "../admin/admin.ts";
 import { AlertQueue, publicAlert } from "../admin/alerts.ts";
+import { FamilyService, publicCircle, publicGift, publicSchedule } from "../family/family.ts";
+import { BeneficiaryService, publicBeneficiary } from "../beneficiaries/beneficiaries.ts";
+import { SupportService, publicTicket } from "../support/support.ts";
+import { NotificationOutbox, publicNotification } from "../notifications/notifications.ts";
+import { RateLimiter, SECURITY_HEADERS, type RateLimitConfig } from "../security/security.ts";
 
 // Plain Node http (zero runtime deps). Modular services are
 // framework-agnostic, so swapping in Fastify/NestJS later only touches
@@ -42,6 +47,11 @@ export interface App {
   fraud: FraudService;
   admin: AdminService;
   alerts: AlertQueue;
+  family: FamilyService;
+  beneficiaries: BeneficiaryService;
+  support: SupportService;
+  notifications: NotificationOutbox;
+  rateLimiter: RateLimiter;
 }
 export interface AppOptions {
   now?: Now;
@@ -50,11 +60,18 @@ export interface AppOptions {
   rewardsConfig?: Partial<RewardsConfig>;
   fraudConfig?: Partial<FraudConfig>;
   adminConfig?: Partial<AdminConfig>;
+  rateLimitConfig?: Partial<RateLimitConfig>;
 }
 
+let maxBodyBytes = 64 * 1024;
 async function readRaw(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk as Buffer);
+  let total = 0;
+  for await (const chunk of req) {
+    total += (chunk as Buffer).length;
+    if (total > maxBodyBytes) throw new ApiError(413, "BODY_TOO_LARGE", "error.body_too_large");
+    chunks.push(chunk as Buffer);
+  }
   return Buffer.concat(chunks).toString("utf8");
 }
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -69,7 +86,7 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   }
 }
 function send(res: ServerResponse, status: number, body: object, requestId: string): void {
-  res.writeHead(status, { "content-type": "application/json", "x-request-id": requestId });
+  res.writeHead(status, { "content-type": "application/json", "x-request-id": requestId, ...SECURITY_HEADERS });
   res.end(JSON.stringify(body));
 }
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
@@ -110,16 +127,25 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
     fraud,
   });
 
+  const notifications = new NotificationOutbox(now);
+  const beneficiaries = new BeneficiaryService(orders, now);
+  const support = new SupportService(now, notifications);
+  const family = new FamilyService({ catalogue, ledger, checkout, now, notifications, audit });
+  const rateLimiter = new RateLimiter(options.rateLimitConfig, now);
+  maxBodyBytes = rateLimiter.maxBodyBytes;
+
   const server = createServer(async (req, res) => {
     const requestId = crypto.randomUUID();
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
     const method = req.method ?? "GET";
     try {
+      const isAuthRoute = path.startsWith("/v1/auth/");
+      rateLimiter.check(req.socket.remoteAddress ?? "unknown", isAuthRoute);
       // Public: health + auth entry points + signed payment webhook.
       // Everything else is behind the login wall.
       if (method === "GET" && (path === "/health" || path === "/v1/health")) {
-        return send(res, 200, { ok: true, service: "omoodata-backend", version: "0.3.0", payments_mode: config.paymentsMode, provider_mode: config.providerMode, time: now().toISOString() }, requestId);
+        return send(res, 200, { ok: true, service: "omoodata-backend", version: "0.4.0", payments_mode: config.paymentsMode, provider_mode: config.providerMode, time: now().toISOString() }, requestId);
       }
       if (method === "POST" && path === "/v1/auth/signup") {
         const b = await readJson(req);
@@ -173,7 +199,7 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
       }
       if (method === "GET" && path === "/v1/catalogue/plans") {
         const network = url.searchParams.get("network") ?? undefined;
-        return send(res, 200, { plans: catalogue.listPlans(network) }, requestId);
+        return send(res, 200, { plans: catalogue.listPlans(network, url.searchParams.get("kind") ?? undefined) }, requestId);
       }
       if (method === "POST" && path === "/v1/catalogue/quote") {
         const b = await readJson(req);
@@ -218,6 +244,11 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
           device_id: str(b.device_id) ?? (req.headers["x-device-id"] as string | undefined) ?? null,
         });
         audit.log(user.id, "order.created", { order_id: result.order.id, status: result.order.status });
+        if (result.order.status === "delivered") notifications.enqueue({
+          user_id: user.id, kind: "order_delivered", message_key: "order.delivered",
+          payload: { order_id: result.order.id, plan_id: result.order.plan_id },
+          dedupe_key: `order_delivered:${result.order.id}`,
+        });
         return send(res, result.replayed ? 200 : 201, {
           order: publicOrder(result.order),
           payment: result.payment ? publicPayment(result.payment) : null,
@@ -454,6 +485,132 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
         return send(res, 201, { chargeback: publicChargeback(chargeback) }, requestId);
       }
 
+
+      // ---- Beneficiaries + recent (piece 12) ----
+      if (method === "GET" && path === "/v1/beneficiaries") {
+        return send(res, 200, { beneficiaries: beneficiaries.list(user.id).map(publicBeneficiary) }, requestId);
+      }
+      if (method === "POST" && path === "/v1/beneficiaries") {
+        const b = await readJson(req);
+        const created = beneficiaries.create(user.id, { label: str(b.label), phone: str(b.phone), network: str(b.network) });
+        return send(res, 201, { beneficiary: publicBeneficiary(created) }, requestId);
+      }
+      if (method === "GET" && path === "/v1/beneficiaries/recent") {
+        return send(res, 200, { recent: beneficiaries.recent(user.id, Number(url.searchParams.get("limit") ?? 10)) }, requestId);
+      }
+      const benMatch = path.match(/^\/v1\/beneficiaries\/([^/]+)$/);
+      if (benMatch && method === "PATCH") {
+        const b = await readJson(req);
+        const updated = beneficiaries.update(user.id, decodeURIComponent(benMatch[1]), { label: str(b.label), network: str(b.network) });
+        return send(res, 200, { beneficiary: publicBeneficiary(updated) }, requestId);
+      }
+      if (benMatch && method === "DELETE") {
+        beneficiaries.remove(user.id, decodeURIComponent(benMatch[1]));
+        return send(res, 200, { ok: true }, requestId);
+      }
+
+      // ---- Family percentage gifting (piece 12) ----
+      if (method === "GET" && path === "/v1/family/circles") {
+        return send(res, 200, { circles: family.listCircles(user.id).map(publicCircle) }, requestId);
+      }
+      if (method === "POST" && path === "/v1/family/circles") {
+        const b = await readJson(req);
+        const circle = family.createCircle(user.id, { name: str(b.name), members: b.members as never });
+        return send(res, 201, { circle: publicCircle(circle) }, requestId);
+      }
+      const circleMatch = path.match(/^\/v1\/family\/circles\/([^/]+)(\/quote|\/gift|\/schedules)?$/);
+      if (circleMatch) {
+        const circleId = decodeURIComponent(circleMatch[1]);
+        const sub = circleMatch[2];
+        if (method === "GET" && !sub) {
+          return send(res, 200, { circle: publicCircle(family.getCircle(user.id, circleId)) }, requestId);
+        }
+        if (method === "PATCH" && !sub) {
+          const b = await readJson(req);
+          const circle = family.updateCircle(user.id, circleId, { name: str(b.name), members: b.members as never });
+          return send(res, 200, { circle: publicCircle(circle) }, requestId);
+        }
+        if (method === "POST" && sub === "/quote") {
+          const b = await readJson(req);
+          const quote = family.quote(family.getCircle(user.id, circleId), { total_mb: num(b.total_mb), budget_kobo: num(b.budget_kobo) });
+          return send(res, 200, { quote }, requestId);
+        }
+        if (method === "POST" && sub === "/gift") {
+          const b = await readJson(req);
+          const result = await family.execute(user.id, circleId, {
+            total_mb: num(b.total_mb), budget_kobo: num(b.budget_kobo),
+            idempotency_key: idempotencyKey(b),
+            device_id: str(b.device_id) ?? (req.headers["x-device-id"] as string | undefined) ?? null,
+          });
+          return send(res, result.replayed ? 200 : 201, {
+            gift: publicGift(result.gift), wallet: wallet.balances(user.id),
+          }, requestId);
+        }
+        if (method === "POST" && sub === "/schedules") {
+          const b = await readJson(req);
+          const schedule = family.createSchedule(user.id, circleId, {
+            total_mb: num(b.total_mb), budget_kobo: num(b.budget_kobo),
+            cadence: str(b.cadence), next_run_at: str(b.next_run_at),
+          });
+          return send(res, 201, { schedule: publicSchedule(schedule) }, requestId);
+        }
+      }
+      if (method === "GET" && path === "/v1/family/schedules") {
+        return send(res, 200, { schedules: family.listSchedules(user.id).map(publicSchedule) }, requestId);
+      }
+      const schedMatch = path.match(/^\/v1\/family\/schedules\/([^/]+)\/(pause|resume|cancel)$/);
+      if (method === "POST" && schedMatch) {
+        await readJson(req);
+        const status = schedMatch[2] === "pause" ? "paused" : schedMatch[2] === "resume" ? "active" : "cancelled";
+        const schedule = family.setScheduleStatus(user.id, decodeURIComponent(schedMatch[1]), status);
+        return send(res, 200, { schedule: publicSchedule(schedule) }, requestId);
+      }
+      if (method === "POST" && path === "/v1/admin/family/schedules/run-due") {
+        if (!isAdmin) throw new ApiError(403, "FORBIDDEN", "error.forbidden");
+        await readJson(req);
+        return send(res, 200, { run: await family.runDueSchedules() }, requestId);
+      }
+
+      // ---- Support tickets (piece 13) ----
+      if (method === "POST" && path === "/v1/support/tickets") {
+        const b = await readJson(req);
+        const ticket = support.create(user.id, {
+          subject: str(b.subject), body: str(b.body),
+          category: str(b.category), order_id: str(b.order_id),
+        });
+        return send(res, 201, { ticket: publicTicket(ticket) }, requestId);
+      }
+      if (method === "GET" && path === "/v1/support/tickets") {
+        return send(res, 200, { tickets: support.listForUser(user.id).map(publicTicket) }, requestId);
+      }
+      if (method === "GET" && path === "/v1/admin/support/tickets") {
+        requireStaff();
+        return send(res, 200, { tickets: support.listAll(url.searchParams.get("status") ?? undefined).map(publicTicket) }, requestId);
+      }
+      const ticketMatch = path.match(/^\/v1\/support\/tickets\/([^/]+)(\/reply|\/status)?$/);
+      if (ticketMatch) {
+        const ticketId = decodeURIComponent(ticketMatch[1]);
+        if (method === "GET" && !ticketMatch[2]) {
+          return send(res, 200, { ticket: publicTicket(support.getForUser(user.id, ticketId, isStaff)) }, requestId);
+        }
+        if (method === "POST" && ticketMatch[2] === "/reply") {
+          const b = await readJson(req);
+          return send(res, 200, { ticket: publicTicket(support.reply(user.id, user.role, ticketId, str(b.body))) }, requestId);
+        }
+        if (method === "POST" && ticketMatch[2] === "/status") {
+          const b = await readJson(req);
+          return send(res, 200, { ticket: publicTicket(support.setStatus(user.id, user.role, ticketId, str(b.status))) }, requestId);
+        }
+      }
+
+      // ---- Notifications outbox stub (piece 13): queued, never sent ----
+      if (method === "GET" && path === "/v1/notifications") {
+        return send(res, 200, {
+          notifications: notifications.listForUser(user.id).map(publicNotification),
+          delivery: "stub_no_send",
+        }, requestId);
+      }
+
       // ---- Admin: provider balance + sweep (pieces 7-8) ----
       if (method === "GET" && path === "/v1/admin/provider/balance") {
         if (user.role !== "admin" && user.role !== "owner") throw new ApiError(403, "FORBIDDEN", "error.unauthorized");
@@ -475,5 +632,5 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
     }
   });
 
-  return { server, auth, catalogue, audit, settings, ledger, orders, payments, wallet, refunds, provider, checkout, rewards, fraud, admin, alerts };
+  return { server, auth, catalogue, audit, settings, ledger, orders, payments, wallet, refunds, provider, checkout, rewards, fraud, admin, alerts, family, beneficiaries, support, notifications, rateLimiter };
 }
