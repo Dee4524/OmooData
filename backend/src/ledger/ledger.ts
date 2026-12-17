@@ -22,7 +22,9 @@ export type AccountKind =
   | "provider_cost"      // debit-normal expense
   | "platform_revenue"   // credit-normal
   | "refunds_payable"    // credit-normal liability, never negative
-  | "owner_funding";     // credit-normal (Ahmed funding the float)
+  | "owner_funding"      // credit-normal (Ahmed funding the float)
+  | "rewards_expense"    // debit-normal NGN expense: coin redemption wallet credit (piece 9)
+  | "coins_issuance";    // debit-normal COINS contra-liability: coins issued, not yet redeemed/expired
 
 const NORMAL: Record<AccountKind, Direction> = {
   user_wallet: "credit",
@@ -36,12 +38,14 @@ const NORMAL: Record<AccountKind, Direction> = {
   platform_revenue: "credit",
   refunds_payable: "credit",
   owner_funding: "credit",
+  rewards_expense: "debit",
+  coins_issuance: "debit",
 };
 // Protected accounts may never go negative. Platform float/revenue/expense
 // may (float is funded by owner; a negative float is a reconciliation
 // alarm, not a reason to block a customer refund).
 const PROTECTED: ReadonlySet<AccountKind> = new Set([
-  "user_wallet", "user_coins", "refunds_payable", "gateway_clearing",
+  "user_wallet", "user_coins", "refunds_payable", "gateway_clearing", "coins_issuance",
 ]);
 
 export interface LedgerAccount {
@@ -82,15 +86,17 @@ export interface PostInput {
   reverses_transaction_id?: string | null;
 }
 
-const SYSTEM_ACCOUNTS: Array<[string, AccountKind]> = [
-  ["platform:float", "platform_float"],
-  ["platform:gateway_clearing", "gateway_clearing"],
-  ["platform:cashback_expense", "cashback_expense"],
-  ["platform:gateway_fees", "gateway_fees"],
-  ["platform:provider_cost", "provider_cost"],
-  ["platform:revenue", "platform_revenue"],
-  ["platform:refunds_payable", "refunds_payable"],
-  ["platform:owner_funding", "owner_funding"],
+const SYSTEM_ACCOUNTS: Array<[string, AccountKind, Currency]> = [
+  ["platform:float", "platform_float", "NGN"],
+  ["platform:gateway_clearing", "gateway_clearing", "NGN"],
+  ["platform:cashback_expense", "cashback_expense", "NGN"],
+  ["platform:gateway_fees", "gateway_fees", "NGN"],
+  ["platform:provider_cost", "provider_cost", "NGN"],
+  ["platform:revenue", "platform_revenue", "NGN"],
+  ["platform:refunds_payable", "refunds_payable", "NGN"],
+  ["platform:owner_funding", "owner_funding", "NGN"],
+  ["platform:rewards_expense", "rewards_expense", "NGN"],
+  ["platform:coins_issuance", "coins_issuance", "COINS"],
 ];
 
 export class Ledger {
@@ -103,7 +109,7 @@ export class Ledger {
 
   constructor(now: Now = () => new Date()) {
     this.now = now;
-    for (const [id, kind] of SYSTEM_ACCOUNTS) this.ensureAccount(id, kind, null, "NGN");
+    for (const [id, kind, currency] of SYSTEM_ACCOUNTS) this.ensureAccount(id, kind, null, currency);
   }
 
   ensureAccount(id: string, kind: AccountKind, userId: string | null, currency: Currency): LedgerAccount {

@@ -44,6 +44,7 @@ export interface Order {
   currency: "NGN";
   status: OrderStatus;
   idempotency_key: string;
+  device_id: string | null; // client device fingerprint id for fraud velocity (piece 11); optional
   payment_reference: string | null;
   provider_reference: string | null;
   provider_attempts: number;
@@ -72,6 +73,7 @@ export interface CreateOrderInput {
   recipient_phone?: string;
   payment_method?: string;
   idempotency_key?: string;
+  device_id?: string | null;
 }
 
 export class OrderService {
@@ -132,6 +134,7 @@ export class OrderService {
       currency: "NGN",
       status: "created",
       idempotency_key: input.idempotency_key,
+      device_id: input.device_id?.trim() ? input.device_id.trim().slice(0, 128) : null,
       payment_reference: null,
       provider_reference: null,
       provider_attempts: 0,
@@ -193,6 +196,11 @@ export class OrderService {
     this.appendEvent(order, order.status, order.status, reason, detail);
   }
 
+  /** Existing order for (user, idempotency_key), or null. Used by the
+   *  fraud hook so an idempotent replay is never velocity-blocked. */
+  findByIdempotency(userId: string, idempotencyKey: string): Order | null {
+    return this.byIdempotency.get(`${userId}:${idempotencyKey}`) ?? null;
+  }
   get(orderId: string): Order {
     const order = this.orders.get(orderId);
     if (!order) throw notFound();

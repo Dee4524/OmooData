@@ -1,13 +1,18 @@
-# OmooData Backend — Pieces 1–8
+# OmooData Backend — Pieces 1–11
 
 Nigerian data subscription (VTU) platform backend. **Data sharp-sharp, refund sharp-sharp.**
 Pieces 1–8: skeleton/config/settings/audit, auth (login wall), catalogue with
 versioned prices, **ledger core, orders/state machine/tracker, payments
 (test-mode mock), provider adapter (mock), refund engine + wallet**.
+Pieces 9–11: **rewards (coins/check-in), admin board/float/daily
+reconciliation/Telegram alert stub, fraud velocity/review queue/chargeback
+holds**.
 **No real money, no provider/gateway keys, no deployment, no GitHub push.**
 Phase 0 provider test still comes before any real provider integration, and
 live gateway keys are a review gate. `loadConfig` refuses
-`PAYMENTS_MODE != test` and `PROVIDER_MODE != mock`.
+`PAYMENTS_MODE != test`, `PROVIDER_MODE != mock`, and
+`TELEGRAM_ALERTS_MODE != stub` (alerts queue/log only, never sent; no bot
+token exists in this codebase).
 
 ## Run
 
@@ -15,7 +20,7 @@ Requires Node >= 22.6 (developed on Node 24). No `npm install` needed —
 zero runtime dependencies.
 
 ```bash
-npm test          # 52 tests, node:test
+npm test          # 73 tests, node:test
 npm start         # http://127.0.0.1:3000
 curl localhost:3000/v1/health
 ```
@@ -39,6 +44,12 @@ curl localhost:3000/v1/wallet -H "authorization: Bearer $TOKEN"
 Env: see `.env.example`. `AUTH_TOKEN_SECRET` (>=16 chars) and
 `PAYMENT_WEBHOOK_SECRET_TEST` (>=8 chars, test secret only) are required in
 production. `REFUND_INITIATE_AFTER_MINUTES` defaults to 15.
+
+Rewards/admin/fraud quick look (after the flow above, admin role needed
+for `/v1/admin/*`): `GET /v1/rewards`, `POST /v1/rewards/check-in`,
+`POST /v1/rewards/redeem`, `GET /v1/admin/orders/board`,
+`GET /v1/admin/float`, `POST /v1/admin/reconciliation/run`,
+`GET /v1/admin/alerts`, `GET /v1/admin/fraud/reviews`.
 
 ## Stack choice — justification
 
@@ -78,7 +89,8 @@ target but needs a native dependency; hash format is versioned
 - Ported numbers: detection warns, never blocks.
 - Settings defaults: refund checks 2/5/10 min, initiate 15 min
   (30 closed beta), support 07:00–22:00 WAT, rewards cap 1% revenue,
-  check-in unlock ₦10,000 cumulative, 10 coins = ₦0.50, redeem min 1,000.
+  check-in unlock ₦10,000 cumulative, 10 coins = ₦0.50, redeem min 1,000,
+  10 coins/day +30/+100 streak bonuses, 90-day coin expiry.
 - Access token 15 min (HS256), refresh 30 days rotating + hashed at rest,
   login lockout 5 failures / 15 min, OTP 6-digit / 10 min / 5 attempts / single use.
 - Refund destination is always the **source** (wallet → wallet,
@@ -140,6 +152,63 @@ overdrawing the wallet. Coins account exists; earning/redeeming is piece 9.
 deliver+cashback / fail+refund, with all mutating flows serialized so
 webhook vs poll vs sweep vs manual refund cannot interleave on one order.
 
+## Pieces 9–11 design
+
+**9 Rewards** (`src/rewards/rewards.ts`, migration 009). Check-in unlocks
+after **₦10,000 cumulative delivered** purchases (refunded orders excluded;
+Glo spend counts toward the unlock even though Glo earns no cashback).
+**10 coins/day, +30 at every 7-day streak milestone, +100 at every 30-day
+milestone** (prototype values), one check-in per user per **WAT
+(Africa/Lagos)** day — same idempotency key replays, a second attempt 409s.
+**10 coins = ₦0.50** (1 coin = 5 kobo); **redeem minimum 1,000 coins =
+₦50** wallet credit via the ledger (COINS burn + NGN `rewards_expense`
+credit, intent-first redemption record, deterministic keys, FIFO lot
+consumption). Lots **expire 90 days** after earning (lazy sweep on rewards
+reads + `POST /v1/admin/rewards/expire`); expiry burns via the ledger.
+**Cap guard:** coin-issuance cost over a trailing 30-day window is capped
+at **~1% of delivered revenue** in that window (configurable percent +
+window); near the cap the award is reduced to the remaining allowance,
+then paused at zero — the check-in and streak still record. Cashback
+(0.5%/1%, none on Glo) is separate and margin-priced, so it is reported
+alongside coin cost but **not** counted against the cap by default
+(`capIncludeCashback` flips that; 1% wallet cashback alone would
+otherwise pause coins permanently).
+
+**10 Admin/reconciliation/alerts** (`src/admin/`, migration 010).
+Order board: counts by state, stuck `processing`/`needs_review` older
+than 5 min (configurable), today's totals, fraud counters. Float panel:
+provider balance (spendable float), ledger float/clearing/refunds
+payable, today + trailing-24h provider spend, **hours-of-cover estimate**
+(provider balance ÷ trailing-24h hourly spend; `null` when no recent
+spend — never a fake infinity), rewards-cap status. **Daily 3-way
+reconciliation** (orders vs payments vs provider/refunds/ledger) for one
+WAT day produces typed mismatch items (`paid_order_without_paid_payment`,
+`delivered_without_provider_cost_ledger`, `paid_topup_without_wallet_credit`,
+`ledger_unbalanced`, …) plus totals; a clean day is `mismatches: []`.
+**Telegram alerts are a stub**: stuck orders, low float, reconciliation
+mismatches and pending fraud reviews queue/log alerts (deduped) that are
+never sent (`delivery: "stub_no_send"`, `sent_at: null`). Admin endpoints
+are role-gated: admin/owner for money views and actions, support may read
+the board and fraud queue.
+
+**11 Fraud** (`src/fraud/fraud.ts`, migration 011). Velocity checked in
+the **checkout hook before order creation**, so review/block moves no
+money and leaves nothing to unwind; idempotent replays skip the check.
+Scopes (all configurable, defaults are starting points): account
+orders/hour + orders/day + spend/day + single-order max, **new accounts
+(<72h) on lower limits**, recipient orders/day per-account and
+all-accounts, device orders/day + distinct accounts/day (`device_id` in
+the order body or `x-device-id` header; absent = device checks skipped).
+Soft breach → **429 review** (queued case); hard breach (≥2× soft) →
+**403 block**. Review queue: **approve** = one-time bypass for that
+user+recipient up to the case amount (customer retries, same idempotency
+key works); **reject** = 24h user+recipient cooldown; **hold** = freeze.
+**Chargebacks** (admin-recorded for now; gateway webhooks come with live
+keys) freeze wallet spend, wallet top-up, check-in, coin redemption and
+new orders until manual release — coins/balance are frozen, not
+confiscated, and refunds **to** the wallet still land. Every case
+decision, hold and chargeback is audited.
+
 ### Endpoints (all behind login wall except webhook)
 
 ```
@@ -155,6 +224,22 @@ POST /v1/payments/:reference/poll       polling fallback
 POST /v1/payments/:reference/mock/simulate-success   test mode only
 GET  /v1/admin/provider/balance         admin/owner
 POST /v1/admin/orders/sweep             admin/owner
+GET  /v1/rewards                        coins, unlock progress, streak, expiry
+POST /v1/rewards/check-in               daily check-in (one per WAT day)
+POST /v1/rewards/redeem                 min 1,000 coins = ₦50 wallet credit
+GET  /v1/admin/orders/board             staff: counts, stuck >5min, today
+GET  /v1/admin/float                    admin/owner: float, spend, hours cover
+POST /v1/admin/reconciliation/run       admin/owner: daily 3-way recon
+GET  /v1/admin/reconciliation/latest    admin/owner (or /:id)
+GET  /v1/admin/alerts                   admin/owner: Telegram STUB queue
+POST /v1/admin/alerts/evaluate|test     admin/owner
+POST /v1/admin/rewards/expire           admin/owner: 90-day lot expiry sweep
+GET  /v1/admin/fraud/reviews            staff: review queue (?status=)
+POST /v1/admin/fraud/reviews/:id/approve|reject|hold   admin/owner
+POST /v1/admin/fraud/check              staff: dry-run velocity check
+GET|POST /v1/admin/fraud/holds          staff read / admin place hold
+POST /v1/admin/fraud/holds/:id/release  admin/owner
+GET|POST /v1/admin/fraud/chargebacks    staff read / admin record (freezes)
 ```
 
 ## Layout
@@ -175,14 +260,20 @@ src/payments/payments.ts piece 6: test-mode mock gateway, webhook, polling
 src/provider/provider.ts piece 7: provider interface + mock scenarios
 src/wallet/wallet.ts     piece 8: wallet top-up/spend/cashback via ledger
 src/refunds/refunds.ts   piece 8: intent-first refund engine
-src/checkout/service.ts  orchestration: pay -> fulfil -> cashback/refund, sweep
+src/checkout/service.ts  orchestration: fraud check -> pay -> fulfil -> cashback/refund, sweep
+src/rewards/rewards.ts   piece 9: check-in coins, lots/expiry, redeem, 1% cap
+src/admin/admin.ts       piece 10: board, float panel, 3-way reconciliation
+src/admin/alerts.ts      piece 10: Telegram alert STUB queue (never sends)
+src/fraud/fraud.ts       piece 11: velocity, review queue, holds, chargebacks
 src/http/app.ts          routes + login wall (only framework-coupled file)
 src/server.ts            entry point
-migrations/001..008      Postgres schema (settings/audit, auth, catalogue,
-                         ledger, orders, payments, provider, refunds/wallet)
+migrations/001..011      Postgres schema (settings/audit, auth, catalogue,
+                         ledger, orders, payments, provider, refunds/wallet,
+                         rewards, admin/reconciliation, fraud)
 tests/                   money, auth, catalogue, ledger, orders, payments,
-                         provider, refunds-wallet, http integration
-docs/openapi.json        API contract for pieces 1-8
+                         provider, refunds-wallet, rewards, admin, fraud,
+                         http integration (incl. pieces 9-11)
+docs/openapi.json        API contract for pieces 1-11
 ```
 
 ## Placeholders / not yet / caveats
@@ -203,11 +294,17 @@ docs/openapi.json        API contract for pieces 1-8
 - Sweep is an endpoint, not a running scheduler yet; refund status-check
   cadence (2/5/10 min) will drive it in production.
 - OTP delivery (email/SMS) is a callback stub — tests capture it.
-- No rewards engine (9), admin/reconciliation (10), deployment, or GitHub
-  push from this step.
+- Rewards values (10/day, +30/+100, 90-day expiry, 1% cap/30-day window)
+  and fraud velocity defaults are prototype/starting values, all
+  configurable in service config + settings; Ahmed tunes them with real
+  usage data. Family percentage gifting is not built yet.
+- Telegram alerts never send (stub queue); chargebacks are admin-recorded
+  only. Real bot/gateway chargeback webhooks are review gates with keys.
+- Cap revenue is delivered-order gross in the window (not net margin);
+  if platform revenue stalls, coin awards pause by design.
+- No deployment or GitHub push from this step (parent pushes).
 
 ## Next pieces
 
-9 rewards (coins/check-in/family gifting) → 10 admin/reconciliation →
 Phase 0 provider test → real provider/gateway integration behind review
-gates → Postgres repository swap → deployment.
+gates → Postgres repository swap → family gifting → deployment.

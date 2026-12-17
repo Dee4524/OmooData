@@ -9,12 +9,401 @@
     }
   },
   "info": {
-    "title": "OmooData API (pieces 1-8)",
-    "version": "0.2.0",
-    "description": "Login wall: all routes except health, /v1/auth/* entry points and the signature-verified /v1/payments/webhook require a Bearer access token. Money is integer kobo (*_kobo), server-priced from the catalogue; client amounts are ignored. Payments are TEST MODE MOCK and the provider is a MOCK: no real money, no live keys. Errors: {error:{code,message_key,message,request_id}}."
+    "description": "Login wall: all routes except health, /v1/auth/* entry points and the signature-verified /v1/payments/webhook require a Bearer access token. Money is integer kobo (*_kobo), server-priced from the catalogue; client amounts are ignored. Payments are TEST MODE MOCK, the provider is a MOCK, and Telegram alerts are a STUB queue (never sent): no real money, no live keys. Rewards: check-in unlocks after ₦10,000 cumulative delivered, 10 coins/day +30 at 7-day streak +100 at 30-day, 10 coins = ₦0.50, redeem min 1,000 coins = ₦50, 90-day expiry, ~1% revenue cap. Fraud velocity is checked before order creation (429 review / 403 block or account hold). Errors: {error:{code,message_key,message,request_id}}.",
+    "title": "OmooData API (pieces 1-11)",
+    "version": "0.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/admin/alerts": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "alerts"
+          },
+          "403": {
+            "description": "admin only"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Telegram alert STUB queue (admin/owner): queued/logged only, never sent, sent_at always null"
+      }
+    },
+    "/v1/admin/alerts/evaluate": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "queued/deduplicated counts"
+          },
+          "403": {
+            "description": "admin only"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Evaluate stuck/low-float/fraud-pending alert conditions and queue stub alerts, deduped (admin/owner)"
+      }
+    },
+    "/v1/admin/alerts/test": {
+      "post": {
+        "responses": {
+          "201": {
+            "description": "alert"
+          },
+          "403": {
+            "description": "admin only"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Queue a manual test alert in the stub queue (admin/owner). Body: message optional"
+      }
+    },
+    "/v1/admin/float": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "float"
+          },
+          "403": {
+            "description": "admin only"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Float panel (admin/owner): provider balance, ledger float/clearing/refunds payable, today + trailing-24h provider spend, estimated hours cover, rewards cap status"
+      }
+    },
+    "/v1/admin/fraud/chargebacks": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "chargebacks"
+          },
+          "403": {
+            "description": "staff only"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Chargebacks (staff)"
+      },
+      "post": {
+        "responses": {
+          "201": {
+            "description": "chargeback"
+          },
+          "403": {
+            "description": "admin only"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Record chargeback (admin/owner): freezes wallet/rewards/orders immediately. Body: user_id, amount_kobo, order_id/payment_reference/reason optional"
+      }
+    },
+    "/v1/admin/fraud/check": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "allow|review|block + reasons"
+          },
+          "403": {
+            "description": "staff only"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Dry-run velocity check (staff, no case queued). Body: user_id, recipient_phone, amount_kobo, device_id optional"
+      }
+    },
+    "/v1/admin/fraud/holds": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "holds"
+          },
+          "403": {
+            "description": "staff only"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Account holds (staff)"
+      },
+      "post": {
+        "responses": {
+          "201": {
+            "description": "hold"
+          },
+          "403": {
+            "description": "admin only"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Place manual hold (admin/owner). Body: user_id, reason"
+      }
+    },
+    "/v1/admin/fraud/holds/{id}/release": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "hold"
+          },
+          "403": {
+            "description": "admin only"
+          },
+          "409": {
+            "description": "already released"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Release a hold (admin/owner); resolves linked chargeback. Body: reason optional"
+      }
+    },
+    "/v1/admin/fraud/reviews": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "reviews"
+          },
+          "403": {
+            "description": "staff only"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Fraud review queue (staff). ?status=pending|approved|rejected|held"
+      }
+    },
+    "/v1/admin/fraud/reviews/{id}/approve": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "review"
+          },
+          "403": {
+            "description": "admin only"
+          },
+          "409": {
+            "description": "already decided"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Approve case (admin/owner): one-time bypass for user+recipient up to case amount. Body: reason optional"
+      }
+    },
+    "/v1/admin/fraud/reviews/{id}/hold": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "review"
+          },
+          "403": {
+            "description": "admin only"
+          },
+          "409": {
+            "description": "already decided"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Hold case (admin/owner): freeze wallet/rewards/orders until manual release"
+      }
+    },
+    "/v1/admin/fraud/reviews/{id}/reject": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "review"
+          },
+          "403": {
+            "description": "admin only"
+          },
+          "409": {
+            "description": "already decided"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Reject case (admin/owner): user+recipient blocked for cooldown (default 24h)"
+      }
+    },
+    "/v1/admin/orders/board": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "board"
+          },
+          "403": {
+            "description": "staff only"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Admin order board (staff): counts by status, stuck processing/needs_review >5min, today totals, fraud counters"
+      }
+    },
+    "/v1/admin/orders/sweep": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "sweep {checked, refunded}"
+          },
+          "403": {
+            "description": "forbidden"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Status-check ambiguous orders; auto-refund unconfirmable past window (default 15m); resume pending refunds (admin/owner)"
+      }
+    },
+    "/v1/admin/provider/balance": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "provider_balance"
+          },
+          "403": {
+            "description": "forbidden"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Mock provider float balance (admin/owner)"
+      }
+    },
+    "/v1/admin/reconciliation/latest": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "reconciliation|null"
+          },
+          "403": {
+            "description": "admin only"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Latest reconciliation run or null (admin/owner)"
+      }
+    },
+    "/v1/admin/reconciliation/run": {
+      "post": {
+        "responses": {
+          "201": {
+            "description": "reconciliation run"
+          },
+          "403": {
+            "description": "admin only"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Run daily 3-way reconciliation (admin/owner). Body: date_wat optional (default today WAT). Typed mismatches; queues Telegram stub alert on mismatches"
+      }
+    },
+    "/v1/admin/reconciliation/{id}": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "reconciliation"
+          },
+          "403": {
+            "description": "admin only"
+          },
+          "404": {
+            "description": "not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "One reconciliation run by id (admin/owner)"
+      }
+    },
+    "/v1/admin/rewards/expire": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "lots/coins expired"
+          },
+          "403": {
+            "description": "admin only"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Expire coin lots past 90 days now (admin/owner); also happens lazily on rewards reads"
+      }
+    },
     "/v1/auth/login": {
       "post": {
         "responses": {
@@ -157,6 +546,218 @@
         "summary": "Current user"
       }
     },
+    "/v1/orders": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "orders"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List my orders"
+      },
+      "post": {
+        "responses": {
+          "200": {
+            "description": "idempotent replay"
+          },
+          "201": {
+            "description": "order (+payment/authorization_url)"
+          },
+          "403": {
+            "description": "fraud blocked / account on hold"
+          },
+          "409": {
+            "description": "idempotency conflict"
+          },
+          "422": {
+            "description": "insufficient wallet funds / margin blocked"
+          },
+          "429": {
+            "description": "fraud review required"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create order. Body: plan_id, recipient_phone, payment_method card|transfer|wallet, idempotency_key (or Idempotency-Key header). Wallet pays+fulfils immediately; card/transfer returns mock checkout. Optional device_id (or x-device-id header) for fraud velocity; velocity/hold check runs before creation (429 FRAUD_REVIEW_REQUIRED, 403 FRAUD_BLOCKED/ACCOUNT_ON_HOLD, no order or charge)."
+      }
+    },
+    "/v1/orders/{id}": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "tracker"
+          },
+          "404": {
+            "description": "not found / not yours"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Order tracker: order + events + payment + refund"
+      }
+    },
+    "/v1/orders/{id}/payment/initialise": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "payment + authorization_url"
+          },
+          "409": {
+            "description": "order not payable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Re-initialise/resume gateway payment for an unpaid order (same reference)"
+      }
+    },
+    "/v1/orders/{id}/refund": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "order + refund"
+          },
+          "403": {
+            "description": "not allowed for this order state"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Refund to source. Customers: failed/needs_review only. Staff: any paid order. Exactly one refund per order."
+      }
+    },
+    "/v1/payments/webhook": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "ok (+duplicate flag)"
+          },
+          "401": {
+            "description": "bad signature"
+          },
+          "404": {
+            "description": "unknown reference"
+          },
+          "422": {
+            "description": "amount/currency mismatch"
+          }
+        },
+        "summary": "Gateway webhook (public, HMAC-SHA512 x-paystack-signature over raw body verified; amount/currency/reference checked; duplicates harmless)"
+      }
+    },
+    "/v1/payments/{reference}/mock/simulate-success": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "payment + order/wallet"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "TEST MODE ONLY: simulate customer paying at mock gateway, then confirm via polling path"
+      }
+    },
+    "/v1/payments/{reference}/poll": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "payment + gateway_status + order/wallet"
+          },
+          "404": {
+            "description": "not found / not yours"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Polling fallback: verify payment at gateway and apply effects once"
+      }
+    },
+    "/v1/rewards": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "rewards"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Rewards summary: coins balance/value, check-in unlock progress + streak, redeem minimum, next expiry, cap-paused flag"
+      }
+    },
+    "/v1/rewards/check-in": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "idempotent replay"
+          },
+          "201": {
+            "description": "checkin + rewards"
+          },
+          "403": {
+            "description": "locked / account on hold"
+          },
+          "409": {
+            "description": "already checked in today"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Daily check-in (one per WAT day). Body: idempotency_key optional. 403 CHECKIN_LOCKED before ₦10,000 cumulative delivered; 409 CHECKIN_ALREADY_TODAY; cap may reduce/pause award"
+      }
+    },
+    "/v1/rewards/redeem": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "idempotent replay"
+          },
+          "201": {
+            "description": "redemption + wallet + rewards"
+          },
+          "403": {
+            "description": "account on hold"
+          },
+          "422": {
+            "description": "below minimum / insufficient coins"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Redeem coins to wallet credit via ledger. Body: coins (default 1000, min 1000 = ₦50), idempotency_key required"
+      }
+    },
     "/v1/settings": {
       "get": {
         "responses": {
@@ -174,7 +775,6 @@
     },
     "/v1/wallet": {
       "get": {
-        "summary": "Wallet + coins balances (derived from ledger)",
         "responses": {
           "200": {
             "description": "wallet"
@@ -184,33 +784,18 @@
           {
             "bearer": []
           }
-        ]
-      }
-    },
-    "/v1/wallet/transactions": {
-      "get": {
-        "summary": "Wallet ledger entries",
-        "responses": {
-          "200": {
-            "description": "transactions"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
+        ],
+        "summary": "Wallet + coins balances (derived from ledger)"
       }
     },
     "/v1/wallet/topup": {
       "post": {
-        "summary": "Initialise wallet top-up (test-mode gateway). Body: amount_kobo, payment_method card|transfer, idempotency_key",
         "responses": {
-          "201": {
-            "description": "payment + authorization_url (mock)"
-          },
           "200": {
             "description": "idempotent replay"
+          },
+          "201": {
+            "description": "payment + authorization_url (mock)"
           },
           "400": {
             "description": "amount out of range"
@@ -220,186 +805,23 @@
           {
             "bearer": []
           }
-        ]
+        ],
+        "summary": "Initialise wallet top-up (test-mode gateway). Body: amount_kobo, payment_method card|transfer, idempotency_key"
       }
     },
-    "/v1/orders": {
-      "post": {
-        "summary": "Create order. Body: plan_id, recipient_phone, payment_method card|transfer|wallet, idempotency_key (or Idempotency-Key header). Wallet pays+fulfils immediately; card/transfer returns mock checkout.",
-        "responses": {
-          "201": {
-            "description": "order (+payment/authorization_url)"
-          },
-          "200": {
-            "description": "idempotent replay"
-          },
-          "409": {
-            "description": "idempotency conflict"
-          },
-          "422": {
-            "description": "insufficient wallet funds / margin blocked"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      },
+    "/v1/wallet/transactions": {
       "get": {
-        "summary": "List my orders",
         "responses": {
           "200": {
-            "description": "orders"
+            "description": "transactions"
           }
         },
         "security": [
           {
             "bearer": []
           }
-        ]
-      }
-    },
-    "/v1/orders/{id}": {
-      "get": {
-        "summary": "Order tracker: order + events + payment + refund",
-        "responses": {
-          "200": {
-            "description": "tracker"
-          },
-          "404": {
-            "description": "not found / not yours"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/v1/orders/{id}/payment/initialise": {
-      "post": {
-        "summary": "Re-initialise/resume gateway payment for an unpaid order (same reference)",
-        "responses": {
-          "200": {
-            "description": "payment + authorization_url"
-          },
-          "409": {
-            "description": "order not payable"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/v1/orders/{id}/refund": {
-      "post": {
-        "summary": "Refund to source. Customers: failed/needs_review only. Staff: any paid order. Exactly one refund per order.",
-        "responses": {
-          "200": {
-            "description": "order + refund"
-          },
-          "403": {
-            "description": "not allowed for this order state"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/v1/payments/webhook": {
-      "post": {
-        "summary": "Gateway webhook (public, HMAC-SHA512 x-paystack-signature over raw body verified; amount/currency/reference checked; duplicates harmless)",
-        "responses": {
-          "200": {
-            "description": "ok (+duplicate flag)"
-          },
-          "401": {
-            "description": "bad signature"
-          },
-          "404": {
-            "description": "unknown reference"
-          },
-          "422": {
-            "description": "amount/currency mismatch"
-          }
-        }
-      }
-    },
-    "/v1/payments/{reference}/poll": {
-      "post": {
-        "summary": "Polling fallback: verify payment at gateway and apply effects once",
-        "responses": {
-          "200": {
-            "description": "payment + gateway_status + order/wallet"
-          },
-          "404": {
-            "description": "not found / not yours"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/v1/payments/{reference}/mock/simulate-success": {
-      "post": {
-        "summary": "TEST MODE ONLY: simulate customer paying at mock gateway, then confirm via polling path",
-        "responses": {
-          "200": {
-            "description": "payment + order/wallet"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/v1/admin/provider/balance": {
-      "get": {
-        "summary": "Mock provider float balance (admin/owner)",
-        "responses": {
-          "200": {
-            "description": "provider_balance"
-          },
-          "403": {
-            "description": "forbidden"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/v1/admin/orders/sweep": {
-      "post": {
-        "summary": "Status-check ambiguous orders; auto-refund unconfirmable past window (default 15m); resume pending refunds (admin/owner)",
-        "responses": {
-          "200": {
-            "description": "sweep {checked, refunded}"
-          },
-          "403": {
-            "description": "forbidden"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
+        ],
+        "summary": "Wallet ledger entries"
       }
     }
   }

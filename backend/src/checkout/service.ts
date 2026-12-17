@@ -15,6 +15,8 @@ import { PaymentService, type Payment } from "../payments/payments.ts";
 import type { ProviderAdapter } from "../provider/provider.ts";
 import { RefundService, type Refund } from "../refunds/refunds.ts";
 import { WalletService } from "../wallet/wallet.ts";
+import type { FraudService } from "../fraud/fraud.ts";
+import { normalizePhone } from "../phone.ts";
 
 export interface CheckoutDeps {
   catalogue: Catalogue;
@@ -29,6 +31,9 @@ export interface CheckoutDeps {
   refundInitiateAfterMinutes?: number;
   /** Max provider buy attempts, clear failures only. */
   providerMaxAttempts?: number;
+  /** Piece 11: velocity/hold check before order creation. Optional so
+   *  piece 4-8 unit stacks can run without it; the HTTP app always wires it. */
+  fraud?: FraudService;
 }
 
 export class CheckoutService {
@@ -55,9 +60,48 @@ export class CheckoutService {
     recipient_phone?: string;
     payment_method?: string;
     idempotency_key?: string;
+    device_id?: string | null;
   }): Promise<{ order: Order; payment: Payment | null; authorization_url: string | null; replayed: boolean }> {
     return this.serialized(async () => {
+      // Piece 11 fraud hook: velocity + holds are checked BEFORE the
+      // order exists, so a review/block moves no money and leaves
+      // nothing to unwind; the customer retries after admin approval
+      // (one-time bypass). Idempotent replays skip the check entirely.
+      let bypassAllowanceId: string | null = null;
+      const fraud = this.deps.fraud;
+      const isReplay = Boolean(
+        input.idempotency_key
+        && this.deps.orders.findByIdempotency(input.user_id, input.idempotency_key),
+      );
+      if (fraud && !isReplay && input.plan_id && input.recipient_phone
+        && normalizePhone(input.recipient_phone)) {
+        const quote = this.deps.catalogue.quote({
+          plan_id: input.plan_id,
+          recipient_phone: input.recipient_phone,
+          payment_method: input.payment_method,
+        }) as Record<string, unknown>;
+        const decision = fraud.check({
+          user_id: input.user_id,
+          recipient_phone: input.recipient_phone,
+          amount_kobo: quote.price_kobo as number,
+          device_id: input.device_id ?? null,
+          payment_method: input.payment_method,
+          plan_id: input.plan_id,
+        }, { consumeBypass: false });
+        if (decision.decision !== "allow") {
+          const onHold = decision.reasons.some((r) => r.scope === "hold");
+          throw new ApiError(
+            decision.decision === "block" ? 403 : 429,
+            onHold ? "ACCOUNT_ON_HOLD"
+              : decision.decision === "block" ? "FRAUD_BLOCKED" : "FRAUD_REVIEW_REQUIRED",
+            onHold ? "fraud.account_on_hold"
+              : decision.decision === "block" ? "fraud.velocity_limit" : "fraud.review_required",
+          );
+        }
+        bypassAllowanceId = decision.bypass_allowance_id;
+      }
       const { order, replayed } = this.deps.orders.create(input);
+      if (fraud && bypassAllowanceId && !replayed) fraud.consumeAllowance(bypassAllowanceId);
       if (replayed) {
         const payment = this.deps.payments.forOrder(order.id);
         return { order, payment, authorization_url: null, replayed };
@@ -111,6 +155,12 @@ export class CheckoutService {
     idempotency_key?: string;
   }): Promise<{ payment: Payment; authorization_url: string; replayed: boolean }> {
     return this.serialized(async () => {
+      // Piece 11: a chargeback/manual hold freezes the wallet — no new
+      // top-ups while held. (A top-up already paid at the gateway still
+      // credits via webhook; it just cannot be spent until release.)
+      if (this.deps.fraud?.isFrozen(input.user_id)) {
+        throw new ApiError(403, "ACCOUNT_ON_HOLD", "fraud.account_on_hold");
+      }
       const amount = input.amount_kobo ?? 0;
       // Placeholder top-up bounds pending product decision; documented in README.
       if (!Number.isInteger(amount) || amount < 100_00 || amount > 500_000_00) {

@@ -12,12 +12,18 @@ import { MockProvider, type ProviderAdapter } from "../provider/provider.ts";
 import { WalletService } from "../wallet/wallet.ts";
 import { RefundService, publicRefund, type RefundFailpoint } from "../refunds/refunds.ts";
 import { CheckoutService } from "../checkout/service.ts";
+import { RewardsService, publicCheckin, publicRedemption, type RewardsConfig } from "../rewards/rewards.ts";
+import { FraudService, publicCase, publicHold, publicChargeback, type FraudConfig } from "../fraud/fraud.ts";
+import { AdminService, publicReconciliation, type AdminConfig } from "../admin/admin.ts";
+import { AlertQueue, publicAlert } from "../admin/alerts.ts";
 
 // Plain Node http (zero runtime deps). Modular services are
 // framework-agnostic, so swapping in Fastify/NestJS later only touches
 // this file. See README justification.
 // Pieces 4-8: ledger, orders, payments (TEST MODE MOCK), provider (MOCK),
-// refunds + wallet. No real money, no live keys, no deployment.
+// refunds + wallet. Pieces 9-11: rewards (coins/check-in), admin board /
+// float / reconciliation / Telegram alert STUB, fraud velocity + review
+// queue + chargeback holds. No real money, no live keys, no deployment.
 
 export interface App {
   server: Server;
@@ -32,11 +38,18 @@ export interface App {
   refunds: RefundService;
   provider: ProviderAdapter;
   checkout: CheckoutService;
+  rewards: RewardsService;
+  fraud: FraudService;
+  admin: AdminService;
+  alerts: AlertQueue;
 }
 export interface AppOptions {
   now?: Now;
   provider?: ProviderAdapter;
   refundFailpoint?: RefundFailpoint;
+  rewardsConfig?: Partial<RewardsConfig>;
+  fraudConfig?: Partial<FraudConfig>;
+  adminConfig?: Partial<AdminConfig>;
 }
 
 async function readRaw(req: IncomingMessage): Promise<string> {
@@ -76,10 +89,25 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
     ledger, orders, wallet, payments, now, failpoint: options.refundFailpoint,
   });
   const provider = options.provider ?? new MockProvider();
+  // Pieces 9-11. Fraud first: rewards + checkout consult its holds.
+  const fraud = new FraudService({
+    orders, now, audit, config: options.fraudConfig,
+    getAccountCreatedAt: (userId) => auth.users.get(userId)?.created_at ?? null,
+  });
+  const rewards = new RewardsService({
+    ledger, orders, now, audit, config: options.rewardsConfig,
+    isFrozen: (userId) => fraud.isFrozen(userId),
+  });
+  const alerts = new AlertQueue({ now, audit });
+  const admin = new AdminService({
+    ledger, orders, payments, refunds, provider, rewards, fraud, alerts,
+    now, audit, config: options.adminConfig,
+  });
   const checkout = new CheckoutService({
     catalogue, ledger, orders, payments, wallet, refunds, provider, now,
     refundInitiateAfterMinutes: config.refundInitiateAfterMinutes,
     providerMaxAttempts: config.providerMaxAttempts,
+    fraud,
   });
 
   const server = createServer(async (req, res) => {
@@ -91,7 +119,7 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
       // Public: health + auth entry points + signed payment webhook.
       // Everything else is behind the login wall.
       if (method === "GET" && (path === "/health" || path === "/v1/health")) {
-        return send(res, 200, { ok: true, service: "omoodata-backend", version: "0.2.0", payments_mode: config.paymentsMode, provider_mode: config.providerMode, time: now().toISOString() }, requestId);
+        return send(res, 200, { ok: true, service: "omoodata-backend", version: "0.3.0", payments_mode: config.paymentsMode, provider_mode: config.providerMode, time: now().toISOString() }, requestId);
       }
       if (method === "POST" && path === "/v1/auth/signup") {
         const b = await readJson(req);
@@ -187,6 +215,7 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
           recipient_phone: str(b.recipient_phone),
           payment_method: str(b.payment_method),
           idempotency_key: idempotencyKey(b),
+          device_id: str(b.device_id) ?? (req.headers["x-device-id"] as string | undefined) ?? null,
         });
         audit.log(user.id, "order.created", { order_id: result.order.id, status: result.order.status });
         return send(res, result.replayed ? 200 : 201, {
@@ -258,6 +287,173 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
         }, requestId);
       }
 
+      // ---- Rewards (piece 9): behind the login wall ----
+      if (method === "GET" && path === "/v1/rewards") {
+        return send(res, 200, { rewards: await rewards.summary(user.id) }, requestId);
+      }
+      if (method === "POST" && path === "/v1/rewards/check-in") {
+        const b = await readJson(req);
+        const result = await rewards.checkIn(user.id, idempotencyKey(b));
+        return send(res, result.replayed ? 200 : 201, {
+          checkin: publicCheckin(result.checkin),
+          rewards: await rewards.summary(user.id),
+        }, requestId);
+      }
+      if (method === "POST" && path === "/v1/rewards/redeem") {
+        const b = await readJson(req);
+        const result = await rewards.redeem(user.id, {
+          coins: num(b.coins),
+          idempotency_key: idempotencyKey(b),
+        });
+        return send(res, result.replayed ? 200 : 201, {
+          redemption: publicRedemption(result.redemption),
+          wallet: wallet.balances(user.id),
+          rewards: await rewards.summary(user.id),
+        }, requestId);
+      }
+
+      // ---- Admin: board / float / reconciliation / alerts (piece 10) ----
+      // Role-gated: admin/owner for money views + actions; support may
+      // read the order board and fraud queue (no decisions).
+      const isAdmin = user.role === "admin" || user.role === "owner";
+      const requireAdmin = () => {
+        if (!isAdmin) throw new ApiError(403, "FORBIDDEN", "error.forbidden");
+      };
+      const requireStaff = () => {
+        if (!isStaff) throw new ApiError(403, "FORBIDDEN", "error.forbidden");
+      };
+      if (method === "GET" && path === "/v1/admin/orders/board") {
+        requireStaff();
+        return send(res, 200, { board: admin.orderBoard() }, requestId);
+      }
+      if (method === "GET" && path === "/v1/admin/float") {
+        requireAdmin();
+        return send(res, 200, { float: await admin.floatPanel() }, requestId);
+      }
+      if (method === "POST" && path === "/v1/admin/reconciliation/run") {
+        requireAdmin();
+        const b = await readJson(req);
+        const run = admin.runReconciliation(str(b.date_wat), user.id);
+        return send(res, 201, { reconciliation: publicReconciliation(run) }, requestId);
+      }
+      if (method === "GET" && path === "/v1/admin/reconciliation/latest") {
+        requireAdmin();
+        const run = admin.latestReconciliation();
+        return send(res, 200, { reconciliation: run ? publicReconciliation(run) : null }, requestId);
+      }
+      const reconMatch = path.match(/^\/v1\/admin\/reconciliation\/([^/]+)$/);
+      if (method === "GET" && reconMatch) {
+        requireAdmin();
+        return send(res, 200, {
+          reconciliation: publicReconciliation(admin.getReconciliation(decodeURIComponent(reconMatch[1]))),
+        }, requestId);
+      }
+      if (method === "GET" && path === "/v1/admin/alerts") {
+        requireAdmin();
+        return send(res, 200, {
+          alerts: alerts.list().map(publicAlert),
+          telegram_mode: config.telegramAlertsMode,
+          note: "Stub queue only: nothing is sent to Telegram.",
+        }, requestId);
+      }
+      if (method === "POST" && path === "/v1/admin/alerts/evaluate") {
+        requireAdmin();
+        await readJson(req);
+        const result = await admin.evaluateAlerts();
+        audit.log(user.id, "admin.alerts_evaluate", { queued: result.queued });
+        return send(res, 200, { evaluate: result, telegram_mode: config.telegramAlertsMode }, requestId);
+      }
+      if (method === "POST" && path === "/v1/admin/alerts/test") {
+        requireAdmin();
+        const b = await readJson(req);
+        const { alert } = alerts.enqueue({
+          kind: "manual_test", severity: "info",
+          message: str(b.message) ?? "Test alert (stub: not sent to Telegram).",
+          payload: { requested_by: user.id },
+        });
+        return send(res, 201, { alert: publicAlert(alert), telegram_mode: config.telegramAlertsMode }, requestId);
+      }
+      if (method === "POST" && path === "/v1/admin/rewards/expire") {
+        requireAdmin();
+        await readJson(req);
+        return send(res, 200, { expiry: await rewards.expireLots() }, requestId);
+      }
+
+      // ---- Fraud: review queue / holds / chargebacks (piece 11) ----
+      if (method === "GET" && path === "/v1/admin/fraud/reviews") {
+        requireStaff();
+        const status = url.searchParams.get("status") ?? undefined;
+        return send(res, 200, { reviews: fraud.listCases(status).map(publicCase) }, requestId);
+      }
+      const reviewMatch = path.match(/^\/v1\/admin\/fraud\/reviews\/([^/]+)\/(approve|reject|hold)$/);
+      if (method === "POST" && reviewMatch) {
+        requireAdmin();
+        const b = await readJson(req);
+        const decided = fraud.decideCase(
+          decodeURIComponent(reviewMatch[1]),
+          reviewMatch[2] as "approve" | "reject" | "hold",
+          user.id, str(b.reason) ?? "",
+        );
+        return send(res, 200, { review: publicCase(decided) }, requestId);
+      }
+      if (method === "POST" && path === "/v1/admin/fraud/check") {
+        requireStaff();
+        const b = await readJson(req);
+        const decision = fraud.check({
+          user_id: str(b.user_id) ?? user.id,
+          recipient_phone: str(b.recipient_phone) ?? "",
+          amount_kobo: num(b.amount_kobo) ?? 0,
+          device_id: str(b.device_id) ?? null,
+          payment_method: str(b.payment_method),
+          plan_id: str(b.plan_id),
+        }, { dryRun: true });
+        return send(res, 200, { fraud_check: decision }, requestId);
+      }
+      if (method === "GET" && path === "/v1/admin/fraud/holds") {
+        requireStaff();
+        return send(res, 200, { holds: fraud.holds.map(publicHold) }, requestId);
+      }
+      if (method === "POST" && path === "/v1/admin/fraud/holds") {
+        requireAdmin();
+        const b = await readJson(req);
+        if (!str(b.user_id)) throw badRequest("USER_REQUIRED");
+        const hold = fraud.placeHold({
+          user_id: str(b.user_id) as string, kind: "manual",
+          reason: str(b.reason) ?? "manual hold", actor_user_id: user.id,
+        });
+        return send(res, 201, { hold: publicHold(hold) }, requestId);
+      }
+      const holdMatch = path.match(/^\/v1\/admin\/fraud\/holds\/([^/]+)\/release$/);
+      if (method === "POST" && holdMatch) {
+        requireAdmin();
+        const b = await readJson(req);
+        const hold = fraud.releaseHold(decodeURIComponent(holdMatch[1]), user.id, str(b.reason) ?? "");
+        return send(res, 200, { hold: publicHold(hold) }, requestId);
+      }
+      if (method === "GET" && path === "/v1/admin/fraud/chargebacks") {
+        requireStaff();
+        return send(res, 200, { chargebacks: fraud.chargebacks.map(publicChargeback) }, requestId);
+      }
+      if (method === "POST" && path === "/v1/admin/fraud/chargebacks") {
+        requireAdmin();
+        const b = await readJson(req);
+        const chargeback = fraud.recordChargeback({
+          user_id: str(b.user_id) ?? "",
+          order_id: str(b.order_id) ?? null,
+          payment_reference: str(b.payment_reference) ?? null,
+          amount_kobo: num(b.amount_kobo),
+          reason: str(b.reason),
+          actor_user_id: user.id,
+        });
+        alerts.enqueue({
+          kind: "fraud_hold", severity: "critical",
+          message: `Chargeback recorded; account ${chargeback.user_id} frozen pending review.`,
+          payload: { chargeback_id: chargeback.id, hold_id: chargeback.hold_id },
+          dedupe_key: `chargeback:${chargeback.id}`,
+        });
+        return send(res, 201, { chargeback: publicChargeback(chargeback) }, requestId);
+      }
+
       // ---- Admin: provider balance + sweep (pieces 7-8) ----
       if (method === "GET" && path === "/v1/admin/provider/balance") {
         if (user.role !== "admin" && user.role !== "owner") throw new ApiError(403, "FORBIDDEN", "error.unauthorized");
@@ -279,5 +475,5 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
     }
   });
 
-  return { server, auth, catalogue, audit, settings, ledger, orders, payments, wallet, refunds, provider, checkout };
+  return { server, auth, catalogue, audit, settings, ledger, orders, payments, wallet, refunds, provider, checkout, rewards, fraud, admin, alerts };
 }

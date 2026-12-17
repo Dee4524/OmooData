@@ -16,6 +16,9 @@ export interface Config {
   paymentWebhookSecret: string; // test secret for HMAC webhook signing
   refundInitiateAfterMinutes: number;
   providerMaxAttempts: number;
+  // Piece 10: Telegram alerts are a STUB (queue/log only). No bot token,
+  // no chat id, no real send anywhere in this codebase.
+  telegramAlertsMode: "stub";
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -37,6 +40,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (!webhookSecret || webhookSecret.length < 8) {
     throw new Error("PAYMENT_WEBHOOK_SECRET_TEST must be set (>=8 chars) in production");
   }
+  const telegramMode = env.TELEGRAM_ALERTS_MODE ?? "stub";
+  if (telegramMode !== "stub") {
+    throw new Error("TELEGRAM_ALERTS_MODE must be 'stub': no real Telegram send/token yet (review gate)");
+  }
   const refundMinutes = Number(env.REFUND_INITIATE_AFTER_MINUTES ?? 15);
   if (!Number.isFinite(refundMinutes) || refundMinutes <= 0) throw new Error("REFUND_INITIATE_AFTER_MINUTES invalid");
   const port = Number(env.PORT ?? 3000);
@@ -57,5 +64,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     paymentWebhookSecret: webhookSecret,
     refundInitiateAfterMinutes: refundMinutes,
     providerMaxAttempts: 3,
+    telegramAlertsMode: "stub",
   };
 }

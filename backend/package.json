@@ -1,5 +1,5 @@
 {
-  "description": "OmooData backend pieces 1-8: skeleton/config, auth (login wall), catalogue, ledger, orders/state machine, payments test-mode mock, provider mock, refunds + wallet. No real money, no provider/gateway keys.",
+  "description": "OmooData backend pieces 1-11: skeleton/config, auth (login wall), catalogue, ledger, orders/state machine, payments test-mode mock, provider mock, refunds + wallet, rewards coins/check-in, admin/reconciliation/alerts stub, fraud velocity/review/holds. No real money, no provider/gateway keys.",
   "engines": {
     "node": ">=22.6"
   },
@@ -11,5 +11,5 @@
     "test": "node --test tests/*.test.ts"
   },
   "type": "module",
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

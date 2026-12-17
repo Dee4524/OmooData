@@ -20,6 +20,15 @@ export const strings: Record<string, string> = {
   "order.delivered": "Data delivered.",
   "order.refund_initiated": "Refund started. It goes back to where you paid from.",
   "catalogue.network_mismatch": "This number looks like a different network. Check before you buy.",
+  "error.forbidden": "You do not have access to this.",
+  "rewards.locked": "Daily check-in unlocks after ₦10,000 of delivered purchases.",
+  "rewards.already_checked_in": "You have already checked in today.",
+  "rewards.redeem_below_min": "You need at least 1,000 coins to redeem.",
+  "rewards.insufficient_coins": "You do not have enough coins for that.",
+  "rewards.cap_paused": "Coin rewards are paused for now. Your streak is safe.",
+  "fraud.review_required": "This purchase needs a quick review before it can go through.",
+  "fraud.velocity_limit": "Too many purchases in a short time. Please wait and try again.",
+  "fraud.account_on_hold": "Your account is on hold. Please contact support.",
 };
 export function t(key: string): string {
   return strings[key] ?? key;
