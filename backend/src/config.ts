@@ -19,6 +19,7 @@ export interface Config {
   // Piece 10: Telegram alerts are a STUB (queue/log only). No bot token,
   // no chat id, no real send anywhere in this codebase.
   telegramAlertsMode: "stub";
+  databaseUrl: string | null; // Stage 5: Railway Postgres; null = in-memory
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -50,7 +51,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("PORT invalid");
   return {
     port,
-    host: env.HOST ?? "127.0.0.1",
+    // Railway injects PORT and routes to it: must listen on 0.0.0.0 there.
+    host: env.HOST ?? (env.RAILWAY_ENVIRONMENT || env.PORT ? "0.0.0.0" : "127.0.0.1"),
     nodeEnv,
     authTokenSecret: secret,
     accessTokenTtlSeconds: 15 * 60,
@@ -65,5 +67,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     refundInitiateAfterMinutes: refundMinutes,
     providerMaxAttempts: 3,
     telegramAlertsMode: "stub",
+    databaseUrl: env.DATABASE_URL?.trim() ? env.DATABASE_URL.trim() : null,
   };
 }

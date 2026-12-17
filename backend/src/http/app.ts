@@ -64,6 +64,8 @@ export interface AppOptions {
   fraudConfig?: Partial<FraudConfig>;
   adminConfig?: Partial<AdminConfig>;
   rateLimitConfig?: Partial<RateLimitConfig>;
+  // Stage 5: when DATABASE_URL is set, /v1/health also checks Postgres.
+  dbHealth?: () => Promise<{ ok: boolean; latency_ms: number; error?: string }>;
 }
 
 let maxBodyBytes = 64 * 1024;
@@ -184,7 +186,11 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
       // Public: health + auth entry points + signed payment webhook.
       // Everything else is behind the login wall.
       if (method === "GET" && (path === "/health" || path === "/v1/health")) {
-        return send(res, 200, { ok: true, service: "omoodata-backend", version: "0.4.0", payments_mode: config.paymentsMode, provider_mode: config.providerMode, time: now().toISOString() }, requestId);
+        const db = options.dbHealth
+          ? await options.dbHealth().catch((e: Error) => ({ ok: false, latency_ms: 0, error: e.message }))
+          : null;
+        const ok = db ? db.ok : true;
+        return send(res, ok ? 200 : 503, { ok, service: "omoodata-backend", version: "0.5.0", payments_mode: config.paymentsMode, provider_mode: config.providerMode, database: db ? (db.ok ? "ok" : "error") : "in_memory", ...(db ? { db_latency_ms: db.latency_ms } : {}), time: now().toISOString() }, requestId);
       }
       if (method === "POST" && path === "/v1/auth/signup") {
         const b = await readJson(req);

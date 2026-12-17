@@ -1,8 +1,9 @@
-// DB wiring layer: repository interfaces the services will swap to,
-// Postgres implementations as STUBS (no live DB, no driver dependency,
-// no DATABASE_URL in this codebase). In-memory stores remain the runtime
-// until hosting/Postgres exists (beta readiness doc). The stub fails
-// loudly instead of silently pretending to persist.
+// Stage 5: repository interfaces + real Postgres implementations for core
+// tables (users, orders, ledger, wallet) over a QueryExecutor (src/db/pg.ts
+// wraps the pg Pool). Services still run on in-memory stores until the
+// service-by-service swap; these repos are tested against a fake executor
+// locally and against Railway Postgres once DATABASE_URL exists. Without
+// an executor every call fails loudly (DbNotWiredError), never silently.
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -37,13 +38,30 @@ export interface LedgerRepository {
   postTransaction(tx: Record<string, unknown>): Promise<void>;
   balance(accountId: string): Promise<number>;
 }
+export interface WalletRepository {
+  /** Derived from ledger (wallet_balances view); never a stored column. */
+  balanceKobo(userId: string): Promise<number>;
+  coinsBalance(userId: string): Promise<number>;
+  ensureAccounts(userId: string): Promise<void>;
+}
 export interface Repositories {
   users: UserRepository;
   orders: OrderRepository;
   ledger: LedgerRepository;
+  wallet: WalletRepository;
 }
 
 const stub = (name: string): never => { throw new DbNotWiredError(name); };
+
+const USER_COLS = ["id","name","phone","email","password_hash","role","status","phone_verified_at","failed_logins","locked_until"];
+const ORDER_COLS = ["id","user_id","plan_id","network","recipient_phone","detected_network","warning_key","payment_method","price_kobo","provider_cost_kobo","gateway_fee_kobo","cashback_kobo","cashback_rate_percent","currency","status","idempotency_key","payment_reference","provider_reference","provider_attempts","failure_reason","needs_review_reason","auto_refund_flag","ambiguous_since","paid_at","delivered_at"];
+
+function insertSql(table: string, cols: string[], row: Record<string, unknown>) {
+  const present = cols.filter((c) => row[c] !== undefined);
+  if (!present.length) throw new Error(`${table}.insert: no known columns`);
+  const sql = `INSERT INTO ${table} (${present.join(", ")}) VALUES (${present.map((_, i) => `$${i + 1}`).join(", ")}) RETURNING *`;
+  return { sql, params: present.map((c) => row[c]) };
+}
 
 export class PostgresRepositories implements Repositories {
   private executor: QueryExecutor | null;
@@ -55,20 +73,102 @@ export class PostgresRepositories implements Repositories {
   users: UserRepository = {
     findById: async (id) => (await this.ready("users.findById")
       .query("SELECT * FROM users WHERE id = $1", [id]))[0] ?? null,
-    findByIdentifier: async () => stub("users.findByIdentifier"),
-    insert: async () => stub("users.insert"),
+    findByIdentifier: async (identifier) => (await this.ready("users.findByIdentifier")
+      .query("SELECT * FROM users WHERE phone = $1 OR email = $1 LIMIT 1", [identifier]))[0] ?? null,
+    insert: async (user) => {
+      const { sql, params } = insertSql("users", USER_COLS, user);
+      await this.ready("users.insert").query(sql, params);
+    },
   };
   orders: OrderRepository = {
     findById: async (id) => (await this.ready("orders.findById")
       .query("SELECT * FROM orders WHERE id = $1", [id]))[0] ?? null,
-    findByIdempotency: async () => stub("orders.findByIdempotency"),
-    listForUser: async () => stub("orders.listForUser"),
-    insert: async () => stub("orders.insert"),
-    updateStatus: async () => stub("orders.updateStatus"),
+    findByIdempotency: async (userId, key) => (await this.ready("orders.findByIdempotency")
+      .query("SELECT * FROM orders WHERE user_id = $1 AND idempotency_key = $2", [userId, key]))[0] ?? null,
+    listForUser: async (userId) => this.ready("orders.listForUser")
+      .query("SELECT * FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100", [userId]),
+    insert: async (order) => {
+      const { sql, params } = insertSql("orders", ORDER_COLS, order);
+      await this.ready("orders.insert").query(sql, params);
+    },
+    updateStatus: async (id, status, reason) => {
+      await this.ready("orders.updateStatus").transaction(async (tx) => {
+        const rows = await tx.query<{ status: string }>(
+          "SELECT status FROM orders WHERE id = $1 FOR UPDATE", [id]);
+        if (!rows.length) throw new Error(`order ${id} not found`);
+        await tx.query(
+          "UPDATE orders SET status = $2, updated_at = now() WHERE id = $1", [id, status]);
+        await tx.query(
+          "INSERT INTO order_events (order_id, from_status, to_status, reason) VALUES ($1,$2,$3,$4)",
+          [id, rows[0].status, status, reason]);
+      });
+    },
   };
   ledger: LedgerRepository = {
-    postTransaction: async () => stub("ledger.postTransaction"),
-    balance: async () => stub("ledger.balance"),
+    // tx: {idempotency_key, reference_type, reference_id, memo, currency,
+    //      reverses_transaction_id?, entries:[{account_id,direction,amount_minor}]}
+    // Balanced + append-only enforced by DB triggers (004); protected
+    // balances checked here under FOR UPDATE on the account rows.
+    postTransaction: async (tx) => {
+      const entries = (tx.entries ?? []) as Array<Record<string, unknown>>;
+      if (entries.length < 2) throw new Error("ledger.postTransaction: need >=2 entries");
+      await this.ready("ledger.postTransaction").transaction(async (db) => {
+        const existing = await db.query(
+          "SELECT id FROM ledger_transactions WHERE idempotency_key = $1", [tx.idempotency_key]);
+        if (existing.length) return; // idempotent replay
+        const accountIds = [...new Set(entries.map((e) => String(e.account_id)))].sort();
+        const accounts = await db.query<{ id: string; allow_negative: boolean }>(
+          "SELECT id, allow_negative FROM ledger_accounts WHERE id = ANY($1) ORDER BY id FOR UPDATE",
+          [accountIds]);
+        if (accounts.length !== accountIds.length) {
+          throw new Error(`ledger.postTransaction: unknown account(s) ${accountIds.join(",")}`);
+        }
+        const inserted = await db.query<{ id: string }>(
+          `INSERT INTO ledger_transactions
+             (idempotency_key, reference_type, reference_id, memo, currency, reverses_transaction_id)
+           VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+          [tx.idempotency_key, tx.reference_type, tx.reference_id, tx.memo ?? "",
+           tx.currency ?? "NGN", tx.reverses_transaction_id ?? null]);
+        for (const e of entries) {
+          await db.query(
+            "INSERT INTO ledger_entries (transaction_id, account_id, direction, amount_minor) VALUES ($1,$2,$3,$4)",
+            [inserted[0].id, e.account_id, e.direction, e.amount_minor]);
+        }
+        // Protected accounts must not go negative (checked in-tx, pre-commit).
+        for (const a of accounts.filter((x) => !x.allow_negative)) {
+          const bal = await db.query<{ balance_minor: string }>(
+            "SELECT balance_minor FROM ledger_balances WHERE account_id = $1", [a.id]);
+          if (Number(bal[0]?.balance_minor ?? 0) < 0) {
+            throw new Error(`ledger.postTransaction: ${a.id} would go negative`);
+          }
+        }
+      });
+    },
+    balance: async (accountId) => {
+      const rows = await this.ready("ledger.balance").query<{ balance_minor: string }>(
+        "SELECT balance_minor FROM ledger_balances WHERE account_id = $1", [accountId]);
+      return Number(rows[0]?.balance_minor ?? 0);
+    },
+  };
+  wallet: WalletRepository = {
+    balanceKobo: async (userId) => {
+      const rows = await this.ready("wallet.balanceKobo").query<{ wallet_balance_kobo: string | null }>(
+        "SELECT wallet_balance_kobo FROM wallet_balances WHERE user_id = $1", [userId]);
+      return Number(rows[0]?.wallet_balance_kobo ?? 0);
+    },
+    coinsBalance: async (userId) => {
+      const rows = await this.ready("wallet.coinsBalance").query<{ coins_balance: string | null }>(
+        "SELECT coins_balance FROM wallet_balances WHERE user_id = $1", [userId]);
+      return Number(rows[0]?.coins_balance ?? 0);
+    },
+    ensureAccounts: async (userId) => {
+      const db = this.ready("wallet.ensureAccounts");
+      await db.query(
+        `INSERT INTO ledger_accounts (id, kind, user_id, currency, allow_negative) VALUES
+           ($1,'user_wallet',$3,'NGN',FALSE), ($2,'user_coins',$3,'COINS',FALSE)
+         ON CONFLICT (id) DO NOTHING`,
+        [`user:${userId}:wallet`, `user:${userId}:coins`, userId]);
+    },
   };
 }
 

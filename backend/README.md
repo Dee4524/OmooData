@@ -27,6 +27,7 @@ zero runtime dependencies.
 ```bash
 npm test          # 87 tests, node:test
 npm run migrate:dry   # list migrations + checksums (applies nothing)
+npm run migrate:apply # apply 001-014 to DATABASE_URL (Railway pre-deploy)
 npm start         # http://127.0.0.1:3000
 curl localhost:3000/v1/health
 ```
@@ -67,8 +68,11 @@ Services are framework-agnostic; swapping in Fastify later only touches
 `src/http/app.ts`.
 
 Postgres is the production database; `migrations/*.sql` are the schema.
-No live DB is wired yet — services use in-memory stores mirroring the tables,
-so logic is testable now and the repository swap is mechanical later.
+Stage 5 (Railway prep, no signup/spend yet): `pg` driver (`src/db/pg.ts`),
+core repositories users/orders/ledger/wallet, `Dockerfile`, DB-aware
+`/v1/health`, checklist in `docs/RAILWAY-SETUP.md`. Services still use
+in-memory stores until the per-service repository swap — tested next,
+before real users/money.
 
 Password hashing: **scrypt** (Node built-in, N=32768) for now. Argon2id is the
 target but needs a native dependency; hash format is versioned
