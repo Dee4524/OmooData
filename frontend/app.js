@@ -30,7 +30,7 @@ function orderRow(o){return `<button class="row" data-ref="${o.ref}"><span><b>${
 function renderOrders(){$('#orders').innerHTML=Api.orders().map(orderRow).join('');$('#recent').innerHTML=Api.orders().slice(0,3).map(orderRow).join('');
  $$('[data-ref]').forEach(b=>b.onclick=()=>{showReceipt(Api.orders().find(o=>o.ref===b.dataset.ref));$$('#nav button')[1].click()})}
 function showReceipt(o){const steps=['Paid','Processing',o.status==='delivered'?'Delivered':'Refund initiated'];
- $('#receipt').innerHTML=`<div class="receipt"><img src="assets/logo.png"><h3 style="text-align:center">OmooData</h3><p style="text-align:center">Data sharp-sharp, refund sharp-sharp.</p>
+ $('#receipt').innerHTML=`<div class="receipt"><img src="assets/logo.svg"><h3 style="text-align:center">OmooData</h3><p style="text-align:center">Data sharp-sharp, refund sharp-sharp.</p>
  <div class="tracker">${steps.map(s=>`<span class="done"><i></i>${s}</span>`).join('')}</div>
  <p>Ref: ${o.ref}<br>${o.network} · ${o.plan}<br>To: ${o.phone}<br>Amount: ${fmt(o.amount)}<br>Cashback: ${fmt(o.cashback)}<br>Balance code: *312#</p>
  <span class="stamp">${o.status==='delivered'?'DELIVERED':'REFUND INITIATED'}</span><button class="primary" onclick="window.print()">Download / Share</button></div>`}
