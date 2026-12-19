@@ -32,7 +32,8 @@ test("browser QA: support/logout/forgot/receipt/family/labels/language/rewards",
   assert.match(app, /Logged out\. Log in again/);
   assert.doesNotMatch(app, /location\.reload\(\)/);
   assert.match(html, /id="recId"/); assert.match(html, /id="sendRec"/);
-  assert.match(app, /navigator\.share\(\{title:'OmooData receipt',text,files:\[file\]\}\)/);
+  assert.match(app, /navigator\.share\(\{files:\[file\]\}\)/);
+  assert.doesNotMatch(app, /navigator\.share\(\{[^}]*\b(text|title)\b[^}]*\}\)/);
   assert.match(app, /Receipt PNG downloaded/);
   assert.doesNotMatch(app, /name:'Mum'/);
   assert.match(app, /target → gets/);
