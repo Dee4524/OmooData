@@ -20,12 +20,14 @@ export const SECURITY_HEADERS: Record<string, string> = {
 // "Connecting…". Allow same-origin assets + API calls only;
 // 'unsafe-inline' is for style="" attributes in app.js templates
 // (no inline scripts — print button is wired in app.js).
+// img-src blob: allows canvas receipt preview via object URL;
+// data: covers embedded logo SVGs / data-URL preview fallback.
 export const STATIC_SECURITY_HEADERS: Record<string, string> = {
   ...SECURITY_HEADERS,
   "cache-control": "no-cache",
   "content-security-policy":
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-    "img-src 'self' data:; connect-src 'self'; font-src 'self'; " +
+    "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; " +
     "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
 };
 

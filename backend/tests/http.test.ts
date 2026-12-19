@@ -66,7 +66,7 @@ test("root serves bundled frontend login wall, API stays behind auth", async () 
     const csp = root.headers.get("content-security-policy") ?? "";
     assert.match(csp, /style-src 'self'/);
     assert.match(csp, /script-src 'self'/);
-    assert.match(csp, /img-src 'self'/);
+    assert.match(csp, /img-src 'self' data: blob:/);
     assert.doesNotMatch(csp, /default-src 'none'/);
     const mime: Record<string, RegExp> = {
       "/styles.css": /text\/css/, "/api.js": /text\/javascript/,

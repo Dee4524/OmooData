@@ -19,6 +19,10 @@ test("receipt: branded PNG image share, never text-only primary", () => {
   assert.match(app, /new File\(\[blob\],'omoodata-receipt-'\+o\.ref\+'\.png',\{type:'image\/png'\}\)/);
   assert.match(app, /navigator\.canShare\(\{files:\[file\]\}\)/);
   assert.match(app, /navigator\.share\(\{title:'OmooData receipt',text,files:\[file\]\}\)/);
+  // preview must render under CSP: data-URL preview + blob: allowed
+  assert.match(app, /img\.src=c\.toDataURL\('image\/png'\)/);
+  const security = readFileSync(new URL("../src/security/security.ts", import.meta.url), "utf8");
+  assert.match(security, /img-src 'self' data: blob:/);
   assert.match(app, /Share receipt image/);
   assert.match(app, /Download PNG/);
   assert.match(app, /Copy text/);
