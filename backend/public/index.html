@@ -27,7 +27,7 @@
  <div id="plans" class="plans"></div>
  <div class="seg" id="pay"><button data-p="wallet" class="on">Wallet · 1% back</button><button data-p="card">Card/Transfer · 0.5% back</button></div>
  <p id="cashback" class="muted"></p>
- <button class="primary" id="buy">Buy now</button>
+ <button class="primary" id="buy">Buy now</button><p id="buyMsg" class="muted" aria-live="polite"></p>
  <div class="chips"><span>✓ Refund initiated in minutes</span><span>✓ No forced wallet</span><span>✓ Live tracker</span></div>
  <h3>Recent</h3><div id="recent"></div>
 </section>
@@ -50,5 +50,5 @@
 <button id="supportBtn" aria-label="Support">💬</button>
 <div id="support" class="sheet" hidden><b>Support</b><div id="supportLog"><p class="muted">Hi! Ask about an order, refund, or plan.</p></div><form id="supportForm"><input id="supportIn" placeholder="Type…"><button class="primary small">Send</button></form></div>
 </div>
-<div id="modal" class="modal" hidden><div class="card"><p id="modalText"></p><button class="primary" id="modalOk">OK</button></div></div>
+<div id="modal" class="modal" hidden><div class="card"><p id="modalText"></p><button class="primary" id="modalOk">OK</button><button class="primary ghost" id="modalCancel" hidden>Cancel</button></div></div>
 <script src="api.js"></script><script src="app.js"></script></body></html>

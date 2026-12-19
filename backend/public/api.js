@@ -14,12 +14,13 @@ const Api = (() => {
   const wait = ms => new Promise(r => setTimeout(r, ms));
 
   async function live(path, opt = {}, retry = true) {
-    const r = await fetch(BASE + path, {
+    let r;
+    try { r = await fetch(BASE + path, {
       ...opt,
       headers: { 'content-type': 'application/json',
         ...(localStorage.omd_access ? { authorization: 'Bearer ' + localStorage.omd_access } : {}),
         ...(opt.headers || {}) },
-    });
+    }); } catch { throw new Error('No connection to OmooData. Check your internet and try again — nothing was charged.'); }
     const data = await r.json().catch(() => ({}));
     if (r.status === 401 && retry && localStorage.omd_refresh && !path.startsWith('/auth/')) {
       const rr = await fetch(BASE + '/auth/refresh', { method: 'POST',
@@ -119,6 +120,8 @@ const Api = (() => {
       await refresh(); return walletCache;
     },
     async buy(net, plan, phone, pay) {
+      if (!plan || !plan.id) throw new Error('No plan selected. Pick a plan first.');
+      if (!phone) throw new Error('Enter a phone number first.');
       if (MODE === 'mock') { await wait(400);
         const rate = net === 'Glo' ? 0 : pay === 'wallet' ? .01 : .005;
         if (pay === 'wallet' && mWallet < plan.price * 100) throw new Error('Wallet balance too low');
