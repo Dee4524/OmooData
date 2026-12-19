@@ -42,7 +42,7 @@ const Api = (() => {
       localStorage.removeItem('omd_access'); localStorage.removeItem('omd_refresh');
     }
     if (!r.ok) { const FRIENDLY={SUBJECT_AND_BODY_REQUIRED:'Write a message first, then tap Send.',BODY_REQUIRED:'Write a message first, then tap Send.',ACCOUNT_EXISTS:'Account already exists. Log in instead.',INVALID_CREDENTIALS:'Wrong phone/email or password.',UNAUTHORIZED:'Please log in again.',INSUFFICIENT_FUNDS:'Wallet balance is not enough.'};
-      const e = new Error(FRIENDLY[data.error?.code] || data.error?.message || data.error?.code || ('HTTP ' + r.status));
+      const e = new Error(FRIENDLY[data.error?.code] || (data.error?.code==='AIRTIME_AMOUNT_OUT_OF_RANGE' ? 'Airtime amount must be ₦50–₦10,000.' : null) || data.error?.message || data.error?.code || ('HTTP ' + r.status));
       e.status = r.status; throw e; }
     return data;
   }
@@ -56,8 +56,13 @@ const Api = (() => {
 
   // ---- mock state (fallback only) ----
   let mWallet = 250000, mCoins = 820, mCum = 850000;
-  const M_PLANS = { MTN: [['1GB',30,415],['5GB',30,1799]], Airtel: [['1GB',30,399],['10GB',30,3990]],
-    T2: [['2GB',30,1000]], Glo: [['1GB',30,399],['5GB',30,1995]] };
+  const M_VARIANTS = [['500MB',1],['1GB',1],['2GB',1],['1GB',7],['2GB',7],['5GB',7],
+    ['500MB',30],['1GB',30],['2GB',30],['3GB',30],['5GB',30],['10GB',30],['15GB',30],['20GB',30]];
+  const M_PER_GB = { MTN: 380, Airtel: 399, T2: 500, Glo: 399 };
+  const M_PLANS = Object.fromEntries(Object.keys(M_PER_GB).map(net => [net,
+    M_VARIANTS.map(([label, days]) => { const gb = label.endsWith('MB') ? 0.5 : parseInt(label);
+      const f = days === 1 ? .55 : days === 7 ? .8 : 1;
+      return [label, days, Math.max(50, Math.round(gb * M_PER_GB[net] * f / 5) * 5)]; })]));
   let mOrders = [{ ref:'OMD-DEMO', network:'MTN', plan:'5GB · 30 days', phone:'0803•••4567',
     amount:1799, status:'delivered', cashback:18, at:'Demo' }];
 
@@ -67,7 +72,7 @@ const Api = (() => {
   const prettyPlan = o => { if (o.plan_name) return o.plan_name;
     for (const list of Object.values(plansCache)) { const p = list.find(x => x.id === o.plan_id);
       if (p) return p.label + ' · ' + p.sub; }
-    const m = String(o.plan_id||'').match(/-(\d+(?:\.\d+)?gb|\d+mb|airtime-(\d+))/i);
+    const m = String(o.plan_id||'').match(/-(\d+(?:\.\d+)?gb|\d+mb|airtime-(?:custom-)?(\d+))/i);
     if (m) return m[2] ? '₦' + m[2] + ' airtime' : m[1].toUpperCase() + ' data';
     return 'Data plan'; };
   const mapOrder = o => ({ id: o.id, ref: 'OMD-' + o.id.slice(0, 8).toUpperCase(),
@@ -124,8 +129,8 @@ const Api = (() => {
     },
     plans(net, kind) {
       if (MODE === 'live') return plansCache[net + ':' + kind] || [];
-      return kind === 'airtime' ? [100,200,500,1000].map(a => ({ id:'mock-air-'+a, label:'₦'+a, sub:'Airtime', price:a }))
-        : (M_PLANS[net] || []).map(p => ({ id:'mock-'+net+p[0], label:p[0], sub:p[1]+' days', price:p[2] }));
+      return kind === 'airtime' ? [50,100,200,500,1000,2000,5000].map(a => ({ id:'mock-air-'+a, label:'₦'+a, sub:'Airtime', price:a }))
+        : (M_PLANS[net] || []).map(p => ({ id:'mock-'+net+p[0]+'-'+p[1]+'d', label:p[0], sub:p[1]+(p[1]===1?' day':' days'), price:p[2] }));
     },
     async quote(net, plan, phone, pay) {
       if (MODE === 'mock') return null;

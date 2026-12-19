@@ -15,7 +15,7 @@ Demo: any phone/email + 8-char password logs in. Recovery code `123456`.
 
 ## Screens
 Login wall (name+phone/email+password, OTP recovery only) · Home buy
-data/airtime MTN/Airtel/T2/Glo (Glo no cashback) · wallet open balance +
+data/airtime MTN/Airtel/9mobile/Glo (Glo no cashback) · wallet open balance +
 eye toggle · recent 3 · orders/tracker/receipt · family % gifting ·
 rewards/check-in · settings themes (Bright/Dark/Sunset) + languages ·
 support bubble · minimal writing, info buttons.

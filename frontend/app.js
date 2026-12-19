@@ -38,12 +38,21 @@ $('#topup').onclick=()=>{const amt=+($('#topupAmt')?$('#topupAmt').value:1000);
   const btn=$('#topup');btn.disabled=true;
   try{await Api.topup(amt);renderWallet();modal(fmt(amt)+' added to wallet.')}
   catch(e){modal(e.message||'Top-up failed. Check wallet before retrying.')}finally{btn.disabled=false}})};
-function renderNets(){$('#nets').innerHTML=['MTN','Airtel','T2','Glo'].map(n=>`<button data-n="${n}" class="${n===net?'on':''}">${esc(n)}${n==='Glo'?'<br><small>no cashback</small>':''}</button>`).join('');
+const netLabel=n=>n==='T2'?'9mobile':n;
+const NET_LOGO={MTN:'assets/net-mtn.svg',Airtel:'assets/net-airtel.svg',T2:'assets/net-t2.svg',Glo:'assets/net-glo.svg'};
+function renderNets(){$('#nets').innerHTML=['MTN','Airtel','T2','Glo'].map(n=>`<button data-n="${n}" class="${n===net?'on':''}" aria-pressed="${n===net}"><img src="${NET_LOGO[n]}" alt="" aria-hidden="true" loading="lazy"><span>${esc(netLabel(n))}</span>${n==='Glo'?'<small>no cashback</small>':''}</button>`).join('');
  $$('#nets button').forEach(b=>b.onclick=()=>{net=b.dataset.n;buyMsg('');renderNets();renderPlans();updatePorted()})}
-function renderPlans(){const ps=Api.plans(net,kind);plan=ps.find(p=>plan&&p.id===plan.id)||ps[0]||null;
+const NET_SLUG={MTN:'mtn',Airtel:'airtel',T2:'t2',Glo:'glo'};
+function customAirtimePlan(){const el=$('#airtimeAmt');if(!el||kind!=='airtime')return null;
+ const v=el.value.trim();if(!v)return null;const amt=Number(v);
+ if(!Number.isInteger(amt)||amt<50||amt>10000)return {invalid:true};
+ return {id:NET_SLUG[net]+'-airtime-custom-'+amt,label:'₦'+amt.toLocaleString(),sub:'Airtime',price:amt}}
+function renderPlans(){const box=$('#customAirtime');if(box)box.hidden=kind!=='airtime';
+ const ps=Api.plans(net,kind);const custom=customAirtimePlan();
+ plan=custom&&!custom.invalid?custom:(ps.find(p=>plan&&p.id===plan.id)||ps[0]||null);
  if(!ps.length){$('#plans').innerHTML='<p class="muted">No plans loaded for '+esc(net)+' yet. Check connection and reopen.</p>';$('#cashback').textContent='';return}
  $('#plans').innerHTML=ps.map((p,i)=>`<button class="plan ${plan&&p.id===plan.id?'on':''}" data-i="${i}"><b>${esc(p.label)}</b><span>${esc(p.sub)}</span><br>${fmt(p.price)}</button>`).join('');
- $$('.plan').forEach(b=>b.onclick=()=>{plan=ps[+b.dataset.i];$$('.plan').forEach(x=>x.classList.toggle('on',x===b));cash();buyMsg('Selected '+plan.label+' '+net+' — '+fmt(plan.price))});cash()}
+ $$('.plan').forEach(b=>b.onclick=()=>{const ai=$('#airtimeAmt');if(ai)ai.value='';plan=ps[+b.dataset.i];$$('.plan').forEach(x=>x.classList.toggle('on',x===b));cash();buyMsg('Selected '+plan.label+' '+netLabel(net)+' — '+fmt(plan.price))});cash()}
 function cash(){const pw=$('#payWallet'),pc=$('#payCard');
  if(pw)pw.textContent=net==='Glo'?'Wallet · no cashback':'Wallet · 1% back';
  if(pc)pc.textContent=net==='Glo'?'Card/Transfer · no cashback':'Card/Transfer · 0.5% back';
@@ -56,24 +65,27 @@ const PREFIX={};[['MTN','0703 0706 0803 0806 0810 0813 0814 0816 0903 0906 0913 
 function updatePorted(){const v=$('#phone').value.replace(/\D/g,'');
  if(!v){$('#ported').textContent='';return}
  const local=v.startsWith('234')?'0'+v.slice(3):v;const d=PREFIX[local.slice(0,4)];
- $('#ported').textContent=d&&d!==net?`This number looks like ${d}. Ported? You can still buy ${net} — we warn, never block.`:d?`Detected: ${d}`:''}
+ $('#ported').textContent=d&&d!==net?`This number looks like ${netLabel(d)}. Ported? You can still buy ${netLabel(net)} — we warn, never block.`:d?`Detected: ${netLabel(d)}`:''}
 $('#phone').oninput=()=>{buyMsg('');updatePorted()};
+const airtimeAmtEl=$('#airtimeAmt');if(airtimeAmtEl)airtimeAmtEl.oninput=()=>{buyMsg('');renderPlans()};
 function validPhone(v){const d=v.replace(/\D/g,'');return /^0[789][01]\d{8}$/.test(d)||/^234[789][01]\d{8}$/.test(d)}
 $('#buy').onclick=async()=>{try{
  const phone=$('#phone').value.trim();
+ const custom=customAirtimePlan();
+ if(custom&&custom.invalid){buyMsg('Airtime amount must be ₦50–₦10,000.');$('#airtimeAmt').focus();return modal('Airtime amount must be between ₦50 and ₦10,000.')}
  if(!plan){buyMsg('No plan selected — pick a plan above first.');return modal('No plan selected. Pick a plan above, then tap Buy now.')}
  if(!validPhone(phone)){buyMsg('Enter a valid Nigerian phone number, e.g. 0803 123 4567.');$('#phone').focus();return modal('Enter a valid Nigerian phone number, e.g. 0803 123 4567.')}
  if(pay==='wallet'&&Api.wallet().balance<plan.price){const m=`Wallet balance ${fmt(Api.wallet().balance)} is not enough for ${fmt(plan.price)}. Tap Fund wallet, or choose Card/Transfer.`;buyMsg(m);return modal(m)}
  updatePorted();
- let confirmText=`Buy ${plan.label} ${net} for ${phone} — ${fmt(plan.price)} via ${pay==='wallet'?'wallet':'card/transfer'}?`;
- try{const q=await Api.quote(net,plan,phone,pay);if(q)confirmText=`Buy ${plan.label} ${net} for ${phone} — ${fmt(q.price_kobo/100)} via ${pay==='wallet'?'wallet':'card/transfer'}? Cashback ${fmt((q.cashback_kobo||0)/100)} on delivery.`}catch(e){}
+ let confirmText=`Buy ${plan.label} ${netLabel(net)} for ${phone} — ${fmt(plan.price)} via ${pay==='wallet'?'wallet':'card/transfer'}?`;
+ try{const q=await Api.quote(net,plan,phone,pay);if(q)confirmText=`Buy ${plan.label} ${netLabel(net)} for ${phone} — ${fmt(q.price_kobo/100)} via ${pay==='wallet'?'wallet':'card/transfer'}? Cashback ${fmt((q.cashback_kobo||0)/100)} on delivery.`}catch(e){}
  modal(confirmText,async()=>{
   const btn=$('#buy');btn.disabled=true;btn.textContent='Processing…';buyMsg('Processing — do not tap again…');
   try{const o=await Api.buy(net,plan,phone,pay);buyMsg('✓ '+statusLabel(o.status)+' — '+o.ref);render();showReceipt(o);$$('#nav button')[1].click()}
   catch(e){const m=(e&&e.message)||'Purchase failed. Check Orders before retrying.';buyMsg('✗ '+m);modal(m)}
   finally{btn.disabled=false;btn.textContent='Buy now'}});
  }catch(e){const m=(e&&e.message)||'Something went wrong. Try again.';buyMsg('✗ '+m);modal(m)}};
-function orderRow(o){return `<button class="row" data-ref="${esc(o.ref)}"><span><b>${esc(o.network)} ${esc(o.plan)}</b><br><small>${esc(o.phone)} · ${esc(o.at)}</small></span><span>${fmt(o.amount)}<br><small>${statusLabel(o.status)}</small></span></button>`}
+function orderRow(o){return `<button class="row" data-ref="${esc(o.ref)}"><span><b>${esc(netLabel(o.network))} ${esc(o.plan)}</b><br><small>${esc(o.phone)} · ${esc(o.at)}</small></span><span>${fmt(o.amount)}<br><small>${statusLabel(o.status)}</small></span></button>`}
 function renderOrders(){const empty='<p class="muted">No orders yet. Your purchases will show here.</p>';
  $('#orders').innerHTML=Api.orders().length?Api.orders().map(orderRow).join(''):empty;
  $('#recent').innerHTML=Api.orders().length?Api.orders().slice(0,3).map(orderRow).join(''):empty;
@@ -82,9 +94,9 @@ function showReceipt(o){if(!o)return;const final=o.status==='delivered'?'Deliver
  const steps=[['Paid',!['created','awaiting_payment'].includes(o.status)],['Processing',['processing','delivered','refund_initiated','refunded'].includes(o.status)],[final,['delivered','refunded','refund_initiated','failed'].includes(o.status)]];
  $('#receipt').innerHTML=`<div class="receipt"><img src="assets/logo.svg" alt="OmooData"><h3 style="text-align:center">OmooData</h3><p style="text-align:center">Data sharp-sharp, refund sharp-sharp.</p>
  <div class="tracker">${steps.map(([s,done])=>`<span class="${done?'done':''}"><i></i>${esc(s)}</span>`).join('')}</div>
- <p>Ref: ${esc(o.ref)}<br>${esc(o.network)} · ${esc(o.plan)}<br>To: ${esc(o.phone)}<br>Amount: ${fmt(o.amount)}<br>Cashback: ${fmt2(o.cashback)}<br>Balance code: ${esc(BALCODE[o.network]||'*323#')}</p>
+ <p>Ref: ${esc(o.ref)}<br>${esc(netLabel(o.network))} · ${esc(o.plan)}<br>To: ${esc(o.phone)}<br>Amount: ${fmt(o.amount)}<br>Cashback: ${fmt2(o.cashback)}<br>Balance code: ${esc(BALCODE[o.network]||'*323#')}</p>
  <span class="stamp">${esc(final.toUpperCase())}</span><button class="primary" id="printReceipt">Share receipt</button></div>`;
- const pr=$('#printReceipt');if(pr)pr.onclick=async()=>{const text=`OmooData ${o.ref}: ${o.network} ${o.plan} to ${o.phone}, ${fmt(o.amount)}, cashback ${fmt2(o.cashback)}, ${final}. Balance code ${BALCODE[o.network]||''}`;
+ const pr=$('#printReceipt');if(pr)pr.onclick=async()=>{const text=`OmooData ${o.ref}: ${netLabel(o.network)} ${o.plan} to ${o.phone}, ${fmt(o.amount)}, cashback ${fmt2(o.cashback)}, ${final}. Balance code ${BALCODE[o.network]||''}`;
   pr.disabled=true;pr.textContent='Sharing…';
   const download=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/plain'}));a.download='omoodata-'+o.ref+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);modal('Receipt downloaded.')};
   try{if(navigator.share){await Promise.race([navigator.share({title:'OmooData receipt',text}),new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),8000))])}
@@ -92,7 +104,7 @@ function showReceipt(o){if(!o)return;const final=o.status==='delivered'?'Deliver
   catch(e){if(e&&e.name!=='AbortError')download()}
   finally{pr.disabled=false;pr.textContent='Share receipt'}}}
 function renderFam(){$('#famMembers').innerHTML=fam.map((m,i)=>`<div class="fam"><label>Name<input data-f="${i}" data-k="name" value="${esc(m.name)}"></label><label>Phone<input data-f="${i}" data-k="phone" value="${esc(m.phone||'')}"></label>
- <label>Network<select data-f="${i}" data-k="network">${['MTN','Airtel','T2','Glo'].map(n=>`<option ${n===m.network?'selected':''}>${n}</option>`).join('')}</select></label>
+ <label>Network<select data-f="${i}" data-k="network">${['MTN','Airtel','T2','Glo'].map(n=>`<option value="${n}" ${n===m.network?'selected':''}>${netLabel(n)}</option>`).join('')}</select></label>
  <label>%<input type="number" min="1" max="100" data-f="${i}" data-k="pct" value="${esc(m.pct)}"></label><button class="link" data-rm="${i}" aria-label="Remove member">Remove</button></div>`).join('');
  $$('[data-f]').forEach(el=>el.onchange=()=>{fam[+el.dataset.f][el.dataset.k]=el.dataset.k==='pct'?+el.value:el.value;$('#famOut').innerHTML=''});
  $$('[data-rm]').forEach(b=>b.onclick=()=>{fam.splice(+b.dataset.rm,1);renderFam();$('#famOut').innerHTML=''})}
@@ -110,7 +122,7 @@ $('#famQuote').onclick=async()=>{const totalPct=fam.reduce((a,m)=>a+m.pct,0);
  const btn=$('#famQuote');btn.disabled=true;
  let q;try{q=await Api.familyQuote(totalGb,fam)}catch(e){btn.disabled=false;return modal(e.message)}btn.disabled=false;
  const sum=q.reduce((a,m)=>a+m.price,0);
- $('#famOut').innerHTML=q.map(m=>`<div class="row"><span><b>${esc(m.name)}</b> · ${esc(m.network)}<br><small>${esc(m.pct)}% of ${esc(totalGb)}GB = ${esc(m.targetGb||m.gb)}GB target → gets ${esc(m.deliveredGb||m.gb)}GB (${esc(m.plan)})</small></span><span>${fmt(m.price)}<br><small>cashback ${fmt2(m.cashback)}</small></span></div>`).join('')
+ $('#famOut').innerHTML=q.map(m=>`<div class="row"><span><b>${esc(m.name)}</b> · ${esc(netLabel(m.network))}<br><small>${esc(m.pct)}% of ${esc(totalGb)}GB = ${esc(m.targetGb||m.gb)}GB target → gets ${esc(m.deliveredGb||m.gb)}GB (${esc(m.plan)})</small></span><span>${fmt(m.price)}<br><small>cashback ${fmt2(m.cashback)}</small></span></div>`).join('')
  +`<p><b>Total ${fmt(sum)}</b> from wallet · delivered ${esc(q[0]&&q[0].totalDeliveredGb||'')}GB · cashback ${fmt2(q.reduce((a,m)=>a+m.cashback,0))} (Glo excluded). Closest official plans, so delivered may differ from target.</p><button class="primary" id="famGift">Gift all — ${fmt(sum)}</button>`};
 document.addEventListener('click',async e=>{if(e.target.id==='famGift'&&!e.target.disabled){e.target.disabled=true;
  try{const g=await Api.familyGift();render();

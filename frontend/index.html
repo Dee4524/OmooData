@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OmooData — Data sharp-sharp, refund sharp-sharp</title><link rel="icon" href="assets/logo.svg"><link rel="stylesheet" href="styles.css?v=4"></head>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OmooData — Data sharp-sharp, refund sharp-sharp</title><link rel="icon" href="assets/logo.svg"><link rel="stylesheet" href="styles.css?v=5"></head>
 <body data-theme="bright">
 <div id="auth" class="auth">
  <img src="assets/logo.svg" alt="OmooData" class="logo"><h1>OmooData</h1><p class="tag">Data sharp-sharp, refund sharp-sharp.</p>
@@ -24,6 +24,7 @@
  <div class="seg" id="kind"><button data-k="data" class="on">Data</button><button data-k="airtime">Airtime</button></div>
  <div class="nets" id="nets"></div>
  <label>Phone number<input id="phone" inputmode="tel" placeholder="0803 123 4567"></label><div id="benList" class="chips"></div><p id="ported" class="muted" aria-live="polite"></p>
+ <div id="customAirtime" hidden><label>Airtime amount (₦)<input id="airtimeAmt" type="number" inputmode="numeric" min="50" max="10000" step="1" placeholder="e.g. 350"></label><p class="muted">Type any amount ₦50–₦10,000, or tap a quick amount below.</p></div>
  <div id="plans" class="plans"></div>
  <div class="seg" id="pay"><button data-p="wallet" id="payWallet" class="on">Wallet · 1% back</button><button data-p="card" id="payCard">Card/Transfer · 0.5% back</button></div>
  <p id="cashback" class="muted"></p>
@@ -51,4 +52,4 @@
 <div id="support" class="sheet" hidden role="dialog" aria-label="Support"><b>Support</b><button class="link" id="supportClose" aria-label="Close support">✕</button><div id="supportLog"><p class="muted">Hi! Ask about an order, refund, or plan.</p></div><form id="supportForm"><input id="supportIn" placeholder="Type…"><button class="primary small">Send</button></form></div>
 </div>
 <div id="modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalText"><div class="card"><p id="modalText"></p><button class="primary" id="modalOk">OK</button><button class="primary ghost" id="modalCancel" hidden>Cancel</button></div></div>
-<script src="api.js?v=4"></script><script src="app.js?v=4"></script></body></html>
+<script src="api.js?v=5"></script><script src="app.js?v=5"></script></body></html>
