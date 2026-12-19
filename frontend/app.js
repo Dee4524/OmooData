@@ -156,7 +156,7 @@ function canvasBlob(c){return new Promise((res,rej)=>{const t=setTimeout(()=>rej
  c.toBlob(b=>{clearTimeout(t);b?res(b):rej(new Error('Could not create receipt image'))},'image/png')})}
 function showReceipt(o){if(!o)return;const final=o.status==='delivered'?'Delivered':o.status==='refunded'?'Refunded':o.status==='refund_initiated'?'Refund initiated':o.status==='failed'?'Failed':'In progress';
  const steps=[['Paid',!['created','awaiting_payment'].includes(o.status)],['Processing',['processing','delivered','refund_initiated','refunded'].includes(o.status)],[final,['delivered','refunded','refund_initiated','failed'].includes(o.status)]];
- let showPhone=false,blob=null,previewUrl=null;
+ let showPhone=false,blob=null;
  $('#receipt').innerHTML=`<div class="receipt"><img class="receiptPreview" id="receiptPreview" alt="OmooData receipt image for ${esc(o.ref)}">
  <p class="muted" id="receiptStatus">Preparing your receipt image…</p>
  <button class="primary" id="shareReceiptImg">Share receipt image</button>
@@ -165,8 +165,7 @@ function showReceipt(o){if(!o)return;const final=o.status==='delivered'?'Deliver
  const text=`OmooData ${o.ref}: ${netLabel(o.network)} ${o.plan} to ${maskPhone(o.phone)}, ${fmt(o.amount)}, cashback ${fmt2(o.cashback)}, ${final}. Balance code ${BALCODE[o.network]||''}`;
  async function build(){blob=null;status('Preparing your receipt image…');
   try{const c=await receiptCanvas(o,final,steps,showPhone);blob=await canvasBlob(c);
-   if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=URL.createObjectURL(blob);
-   const img=$('#receiptPreview');if(img)img.src=previewUrl;status('Branded receipt image ready to share.')}
+   const img=$('#receiptPreview');if(img)img.src=c.toDataURL('image/png');status('Branded receipt image ready to share.')}
   catch(e){status('Receipt image could not be prepared. Tap Download PNG to retry.')}}
  build();
  const download=async()=>{if(!blob)await build();if(!blob)throw new Error('Receipt image unavailable');
