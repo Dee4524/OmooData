@@ -176,7 +176,7 @@ function showReceipt(o){if(!o)return;const final=o.status==='delivered'?'Deliver
   try{if(!blob)await build();if(!blob)throw new Error('Receipt image unavailable');
    const file=new File([blob],'omoodata-receipt-'+o.ref+'.png',{type:'image/png'});
    if(navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]}))){
-    shareBtn.textContent='Sharing…';await navigator.share({title:'OmooData receipt',text,files:[file]});status('Receipt image shared.')}
+    shareBtn.textContent='Sharing…';await navigator.share({files:[file]});status('Receipt image shared.')}
    else{await download();status('Sharing images is not supported here — PNG downloaded instead.')}}
   catch(e){if(e&&e.name==='AbortError')status('Share cancelled — your receipt image is still ready.');
    else{try{await download();status('Share failed — PNG downloaded instead.')}catch(_){status('Could not share or download. Try again.')}}}
