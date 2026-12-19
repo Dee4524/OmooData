@@ -77,7 +77,7 @@ const Api = (() => {
     return 'Data plan'; };
   const mapOrder = o => ({ id: o.id, ref: 'OMD-' + o.id.slice(0, 8).toUpperCase(),
     network: NET_NAME[o.network] || o.network, plan: prettyPlan(o), phone: o.recipient_phone,
-    amount: o.price_kobo / 100, status: o.status, cashback: (o.cashback_kobo || 0) / 100,
+    amount: o.price_kobo / 100, status: o.status, cashback: (o.cashback_kobo || 0) / 100, pay: o.payment_method, kind: o.plan_kind,
     at: new Date(o.created_at).toLocaleString('en-NG'), raw: o });
 
   async function refresh() {
