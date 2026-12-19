@@ -16,7 +16,7 @@ export interface Ticket {
   messages: TicketMessage[]; created_at: string; updated_at: string;
 }
 
-const CATEGORIES = ["order", "refund", "wallet", "account", "family", "other"];
+const CATEGORIES = ["order", "refund", "wallet", "account", "family", "other", "general"];
 
 export class SupportService {
   tickets = new Map<string, Ticket>();
@@ -40,7 +40,7 @@ export class SupportService {
     if (input.category !== undefined && !CATEGORIES.includes(input.category)) {
       throw badRequest("CATEGORY_INVALID");
     }
-    const category = input.category ?? "other";
+    const category = input.category === "general" ? "other" : (input.category ?? "other");
     if (input.order_id && this.orderOwnedBy && !this.orderOwnedBy(input.order_id, userId)) {
       throw badRequest("ORDER_INVALID");
     }
