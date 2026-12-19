@@ -1,29 +1,29 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OmooData — Data sharp-sharp, refund sharp-sharp</title><link rel="icon" href="assets/logo.svg"><link rel="stylesheet" href="styles.css"></head>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OmooData — Data sharp-sharp, refund sharp-sharp</title><link rel="icon" href="assets/logo.svg"><link rel="stylesheet" href="styles.css?v=3"></head>
 <body data-theme="bright">
 <div id="auth" class="auth">
  <img src="assets/logo.svg" alt="OmooData" class="logo"><h1>OmooData</h1><p class="tag">Data sharp-sharp, refund sharp-sharp.</p>
  <div class="card">
   <div class="tabs"><button id="tabLogin" class="on">Log in</button><button id="tabSignup">Create account</button></div>
   <form id="authForm">
-   <label id="nameWrap" hidden>Name<input id="name" autocomplete="name" placeholder="Your name"></label>
+   <label id="nameWrap" hidden>Name<input id="name" required minlength="2" autocomplete="name" placeholder="Your name"></label>
    <label>Phone or email<input id="id" required placeholder="0803… or you@mail.com"></label>
    <label>Password<input id="pw" type="password" required minlength="8" placeholder="••••••••"></label>
    <button class="primary" id="authBtn">Log in</button>
   </form>
   <button class="link" id="forgot">Forgot password?</button>
-  <form id="otpForm" hidden><label>Recovery code<input id="otp" inputmode="numeric" placeholder="6-digit code"></label><label>New password<input id="newpw" type="password" minlength="8"></label><button class="primary">Reset password</button><p class="muted">Code sent to your phone/email (mock mode: 123456)</p></form>
-  <p class="muted" id="authMsg"></p><p class="mock" id="modeLabel">Connecting…</p>
+  <form id="otpForm" hidden><label>Recovery code<input id="otp" required inputmode="numeric" placeholder="6-digit code"></label><label>New password<input id="newpw" type="password" required minlength="8"></label><button class="primary">Reset password</button><p class="muted">Code sent to your phone/email.</p></form>
+  <p class="muted" id="authMsg" aria-live="polite"></p><p class="mock" id="modeLabel">Connecting…</p>
  </div>
 </div>
 
 <div id="app" hidden>
-<header><img src="assets/logo.svg" class="logo sm"><div><b>OmooData</b><small id="hello"></small></div><button id="logout" class="link">Log out</button></header>
+<header><img src="assets/logo.svg" class="logo sm" alt="OmooData"><div><b>OmooData</b><small id="hello"></small></div><button id="logout" class="link">Log out</button></header>
 <main>
 <section data-page="home" class="page on">
- <div class="wallet card"><span>Wallet <button class="info" data-info="Wallet is optional. Pay per order by card/transfer, or fund wallet for 1% cashback.">i</button></span><div><b id="bal">₦0</b><button id="eye" aria-label="Show/hide balance">👁</button></div><small id="coins"></small><button class="primary small" id="topup">Fund wallet</button></div>
+ <div class="wallet card"><span>Wallet <button class="info" data-info="Wallet is optional. Pay per order by card/transfer, or fund wallet for 1% cashback.">i</button></span><div><b id="bal">₦0</b><button id="eye" aria-label="Show/hide balance">👁</button></div><small id="coins"></small><span><select id="topupAmt" aria-label="Top-up amount" style="width:auto;padding:9px"><option value="500">₦500</option><option value="1000" selected>₦1,000</option><option value="2000">₦2,000</option><option value="5000">₦5,000</option></select> <button class="primary small" id="topup">Fund wallet</button></span></div>
  <div class="seg" id="kind"><button data-k="data" class="on">Data</button><button data-k="airtime">Airtime</button></div>
  <div class="nets" id="nets"></div>
- <label>Phone number<input id="phone" inputmode="tel" placeholder="0803 123 4567"></label><p id="ported" class="muted"></p>
+ <label>Phone number<input id="phone" inputmode="tel" placeholder="0803 123 4567"></label><div id="benList" class="chips"></div><p id="ported" class="muted" aria-live="polite"></p>
  <div id="plans" class="plans"></div>
  <div class="seg" id="pay"><button data-p="wallet" class="on">Wallet · 1% back</button><button data-p="card">Card/Transfer · 0.5% back</button></div>
  <p id="cashback" class="muted"></p>
@@ -43,12 +43,12 @@
 <section data-page="settings" class="page"><h2>Settings</h2>
  <h3>Theme</h3><div class="seg" id="themes"><button data-t="bright">Bright</button><button data-t="dark">Dark</button><button data-t="sunset">Sunset</button></div>
  <h3>Language</h3><select id="lang"><option>English</option><option>Hausa</option><option>Fulfulde</option><option>Yoruba</option><option>Igbo</option><option>Nigerian Pidgin</option></select><p class="muted">Full translations at launch; demo UI in English.</p>
- <div class="card"><b>Support</b><p class="muted">7am–10pm WAT · automated tracker/refunds 24/7</p></div>
+ <div class="card"><b>Support</b><button class="link" id="settingsSupport">Open support chat</button><p class="muted">7am–10pm WAT · automated tracker/refunds 24/7</p></div>
 </section>
 </main>
 <nav id="nav"><button data-p="home" class="on">🏠<span>Home</span></button><button data-p="orders">🧾<span>Orders</span></button><button data-p="family">👨‍👩‍👧<span>Family</span></button><button data-p="rewards">🪙<span>Rewards</span></button><button data-p="settings">⚙️<span>Settings</span></button></nav>
 <button id="supportBtn" aria-label="Support">💬</button>
-<div id="support" class="sheet" hidden><b>Support</b><div id="supportLog"><p class="muted">Hi! Ask about an order, refund, or plan.</p></div><form id="supportForm"><input id="supportIn" placeholder="Type…"><button class="primary small">Send</button></form></div>
+<div id="support" class="sheet" hidden role="dialog" aria-label="Support"><b>Support</b><button class="link" id="supportClose" aria-label="Close support">✕</button><div id="supportLog"><p class="muted">Hi! Ask about an order, refund, or plan.</p></div><form id="supportForm"><input id="supportIn" placeholder="Type…"><button class="primary small">Send</button></form></div>
 </div>
-<div id="modal" class="modal" hidden><div class="card"><p id="modalText"></p><button class="primary" id="modalOk">OK</button><button class="primary ghost" id="modalCancel" hidden>Cancel</button></div></div>
-<script src="api.js"></script><script src="app.js"></script></body></html>
+<div id="modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalText"><div class="card"><p id="modalText"></p><button class="primary" id="modalOk">OK</button><button class="primary ghost" id="modalCancel" hidden>Cancel</button></div></div>
+<script src="api.js?v=3"></script><script src="app.js?v=3"></script></body></html>
