@@ -31,6 +31,10 @@ test("receipt: branded PNG image share, never text-only primary", () => {
   assert.doesNotMatch(app, /navigator\.share\(\{title:'OmooData receipt',text\}\)/);
   assert.doesNotMatch(app, /text\/plain/);
   assert.doesNotMatch(app, /printReceipt/);
+  // preview must override .receipt img{width:56px} logo rule (specificity)
+  const css = pub("styles.css");
+  assert.match(css, /\.receipt img\.receiptPreview\{width:100%;height:auto;max-width:100%;display:block/);
+  assert.match(css, /\.receipt\{[^}]*width:100%;max-width:min\(380px,100%\)/);
   // both frontend copies in sync
   assert.equal(front("app.js"), app);
   assert.equal(front("api.js"), pub("api.js"));
