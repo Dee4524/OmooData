@@ -91,19 +91,102 @@ function renderOrders(){const empty='<p class="muted">No orders yet. Your purcha
  $('#orders').innerHTML=Api.orders().length?Api.orders().map(orderRow).join(''):empty;
  $('#recent').innerHTML=Api.orders().length?Api.orders().slice(0,3).map(orderRow).join(''):empty;
  $$('[data-ref]').forEach(b=>b.onclick=()=>{showReceipt(Api.orders().find(o=>o.ref===b.dataset.ref));$$('#nav button')[1].click()})}
+const PAY_LABEL={wallet:'Wallet',card:'Card',transfer:'Bank transfer'};
+const maskPhone=p=>{const d=String(p||'').replace(/\D/g,'');const local=d.startsWith('234')?'0'+d.slice(3):d;
+ return local.length>=11?local.slice(0,4)+'•••'+local.slice(-4):String(p||'')};
+const lagosDate=o=>{const d=o.raw&&o.raw.created_at?new Date(o.raw.created_at):null;
+ return d&&!isNaN(d)?d.toLocaleString('en-NG',{timeZone:'Africa/Lagos',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):(o.at||'')};
+function loadImg(src){return new Promise(res=>{const i=new Image();const t=setTimeout(()=>res(null),4000);
+ i.onload=()=>{clearTimeout(t);res(i)};i.onerror=()=>{clearTimeout(t);res(null)};i.src=src})}
+function rr(x,a,b,w,h,r){x.beginPath();x.moveTo(a+r,b);x.arcTo(a+w,b,a+w,b+h,r);x.arcTo(a+w,b+h,a,b+h,r);x.arcTo(a,b+h,a,b,r);x.arcTo(a,b,a+w,b,r);x.closePath()}
+function fitText(x,text,maxW,weight,size){let s=size;x.font=weight+' '+s+'px system-ui,-apple-system,Segoe UI,Roboto,sans-serif';
+ while(x.measureText(text).width>maxW&&s>20){s-=2;x.font=weight+' '+s+'px system-ui,-apple-system,Segoe UI,Roboto,sans-serif'}return s}
+function wrapText(x,text,maxW){const words=String(text).split(/\s+/);const lines=[];let line='';
+ for(const w of words){const t=line?line+' '+w:w;if(x.measureText(t).width>maxW&&line){lines.push(line);line=w}else line=t}
+ if(line)lines.push(line);return lines.slice(0,3)}
+async function receiptCanvas(o,final,steps,showPhone){
+ const W=900,H=1520,c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');
+ const [logo,netLogo]=await Promise.all([loadImg('assets/logo.svg'),loadImg(NET_LOGO[o.network]||'')]);
+ x.fillStyle='#e7f4ec';x.fillRect(0,0,W,H);
+ x.fillStyle='#ffffff';rr(x,40,40,W-80,H-80,36);x.fill();
+ x.strokeStyle='#cfe6d8';x.lineWidth=2;rr(x,40,40,W-80,H-80,36);x.stroke();
+ const g=x.createLinearGradient(40,40,W-40,270);g.addColorStop(0,'#0a7a42');g.addColorStop(1,'#065c31');
+ x.fillStyle=g;rr(x,40,40,W-80,230,36);x.fill();x.fillRect(40,200,W-80,70);
+ x.fillStyle='#ffffff';rr(x,80,75,150,150,28);x.fill();
+ if(logo)x.drawImage(logo,88,83,134,134);else{x.fillStyle='#0a7a42';x.font='900 84px system-ui,sans-serif';x.textAlign='center';x.fillText('O',155,185);x.textAlign='left'}
+ x.fillStyle='#ffffff';x.font='900 64px system-ui,-apple-system,Segoe UI,Roboto,sans-serif';x.fillText('OmooData',260,145);
+ x.font='500 31px system-ui,-apple-system,Segoe UI,Roboto,sans-serif';x.fillStyle='#d9f5e5';
+ x.fillText('Data sharp-sharp, refund sharp-sharp',262,195);
+ const stampColor=o.status==='delivered'?'#0a7a42':o.status==='failed'?'#c0392b':'#b26a00';
+ x.save();x.translate(W-255,345);x.rotate(-0.06);x.strokeStyle=stampColor;x.lineWidth=5;
+ const stamp=final.toUpperCase();fitText(x,stamp,330,'900',38);const sw=Math.min(370,x.measureText(stamp).width+44);
+ rr(x,-sw/2,-42,sw,84,14);x.stroke();x.fillStyle=stampColor;x.textAlign='center';x.fillText(stamp,0,14);x.restore();x.textAlign='left';
+ x.fillStyle='#5c7166';x.font='700 27px system-ui,sans-serif';x.fillText('RECEIPT',80,330);
+ x.fillStyle='#10231a';fitText(x,o.ref,420,'800',40);x.fillText(o.ref,80,382);
+ x.strokeStyle='#dcebe1';x.lineWidth=2;x.setLineDash([10,10]);x.beginPath();x.moveTo(80,425);x.lineTo(W-80,425);x.stroke();x.setLineDash([]);
+ x.fillStyle='#f4fbf6';rr(x,80,460,190,130,24);x.fill();x.strokeStyle='#dcebe1';x.stroke();
+ if(netLogo){const ar=netLogo.width/Math.max(1,netLogo.height);let dw=160,dh=dw/ar;if(dh>100){dh=100;dw=dh*ar}
+  x.drawImage(netLogo,80+(190-dw)/2,460+(130-dh)/2,dw,dh)}
+ else{x.fillStyle='#0a7a42';x.font='900 44px system-ui,sans-serif';x.textAlign='center';x.fillText(netLabel(o.network),175,540);x.textAlign='left'}
+ x.fillStyle='#10231a';fitText(x,netLabel(o.network),430,'900',52);x.fillText(netLabel(o.network),305,525);
+ x.fillStyle='#335244';x.font='600 36px system-ui,sans-serif';
+ wrapText(x,o.plan,500).forEach((ln,i)=>x.fillText(ln,305,575+i*44));
+ x.fillStyle='#5c7166';x.font='700 27px system-ui,sans-serif';x.fillText('AMOUNT PAID',80,700);
+ x.fillStyle='#0a7a42';fitText(x,fmt(o.amount),560,'900',76);x.fillText(fmt(o.amount),80,778);
+ const rows=[['Recipient',showPhone?o.phone:maskPhone(o.phone)],['Date (Lagos)',lagosDate(o)],
+  ['Payment method',PAY_LABEL[(o.raw&&o.raw.payment_method)||o.pay]||'Wallet'],
+  ['Cashback earned',fmt2(o.cashback)],['Balance code',BALCODE[o.network]||'*323#']];
+ let y=845;x.font='600 32px system-ui,sans-serif';
+ rows.forEach(([k,v])=>{x.fillStyle='#5c7166';x.textAlign='left';x.fillText(k,80,y);
+  x.fillStyle='#10231a';fitText(x,String(v),430,'700',34);x.textAlign='right';x.fillText(String(v),W-80,y);x.textAlign='left';y+=58});
+ x.strokeStyle='#dcebe1';x.setLineDash([10,10]);x.beginPath();x.moveTo(80,y-25);x.lineTo(W-80,y-25);x.stroke();x.setLineDash([]);
+ const ty=y+45;x.lineWidth=8;x.strokeStyle='#dcebe1';x.beginPath();x.moveTo(170,ty);x.lineTo(W-170,ty);x.stroke();
+ steps.forEach(([s,done],i)=>{const cx=170+i*(W-340)/2;
+  x.fillStyle=done?'#0a7a42':'#dcebe1';x.beginPath();x.arc(cx,ty,26,0,Math.PI*2);x.fill();
+  if(done){x.strokeStyle='#fff';x.lineWidth=7;x.beginPath();x.moveTo(cx-12,ty);x.lineTo(cx-3,ty+10);x.lineTo(cx+14,ty-11);x.stroke()}
+  x.fillStyle=done?'#0a7a42':'#5c7166';x.font='700 27px system-ui,sans-serif';x.textAlign='center';
+  wrapText(x,s,230).forEach((ln,j)=>x.fillText(ln,cx,ty+62+j*34));x.textAlign='left'});
+ x.fillStyle='#10231a';x.font='800 31px system-ui,sans-serif';x.textAlign='center';
+ x.fillText('Thank you for using OmooData',W/2,H-150);
+ x.fillStyle='#5c7166';x.font='500 27px system-ui,sans-serif';
+ x.fillText('Support 7am–10pm WAT · Tracker & refunds 24/7',W/2,H-105);
+ x.fillText('Keep this receipt for your records',W/2,H-65);x.textAlign='left';
+ return c}
+function canvasBlob(c){return new Promise((res,rej)=>{const t=setTimeout(()=>rej(new Error('Receipt image timed out')),10000);
+ c.toBlob(b=>{clearTimeout(t);b?res(b):rej(new Error('Could not create receipt image'))},'image/png')})}
 function showReceipt(o){if(!o)return;const final=o.status==='delivered'?'Delivered':o.status==='refunded'?'Refunded':o.status==='refund_initiated'?'Refund initiated':o.status==='failed'?'Failed':'In progress';
  const steps=[['Paid',!['created','awaiting_payment'].includes(o.status)],['Processing',['processing','delivered','refund_initiated','refunded'].includes(o.status)],[final,['delivered','refunded','refund_initiated','failed'].includes(o.status)]];
- $('#receipt').innerHTML=`<div class="receipt"><img src="assets/logo.svg" alt="OmooData"><h3 style="text-align:center">OmooData</h3><p style="text-align:center">Data sharp-sharp, refund sharp-sharp.</p>
- <div class="tracker">${steps.map(([s,done])=>`<span class="${done?'done':''}"><i></i>${esc(s)}</span>`).join('')}</div>
- <p>Ref: ${esc(o.ref)}<br>${esc(netLabel(o.network))} · ${esc(o.plan)}<br>To: ${esc(o.phone)}<br>Amount: ${fmt(o.amount)}<br>Cashback: ${fmt2(o.cashback)}<br>Balance code: ${esc(BALCODE[o.network]||'*323#')}</p>
- <span class="stamp">${esc(final.toUpperCase())}</span><button class="primary" id="printReceipt">Share receipt</button></div>`;
- const pr=$('#printReceipt');if(pr)pr.onclick=async()=>{const text=`OmooData ${o.ref}: ${netLabel(o.network)} ${o.plan} to ${o.phone}, ${fmt(o.amount)}, cashback ${fmt2(o.cashback)}, ${final}. Balance code ${BALCODE[o.network]||''}`;
-  pr.disabled=true;pr.textContent='Sharing…';
-  const download=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/plain'}));a.download='omoodata-'+o.ref+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);modal('Receipt downloaded.')};
-  try{if(navigator.share){await Promise.race([navigator.share({title:'OmooData receipt',text}),new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),8000))])}
-   else download()}
-  catch(e){if(e&&e.name!=='AbortError')download()}
-  finally{pr.disabled=false;pr.textContent='Share receipt'}}}
+ let showPhone=false,blob=null,previewUrl=null;
+ $('#receipt').innerHTML=`<div class="receipt"><img class="receiptPreview" id="receiptPreview" alt="OmooData receipt image for ${esc(o.ref)}">
+ <p class="muted" id="receiptStatus">Preparing your receipt image…</p>
+ <button class="primary" id="shareReceiptImg">Share receipt image</button>
+ <div class="receiptBtns"><button id="downloadReceipt">Download PNG</button><button id="copyReceipt">Copy text</button><button id="togglePhone">Show number</button></div></div>`;
+ const status=t=>{const el=$('#receiptStatus');if(el)el.textContent=t};
+ const text=`OmooData ${o.ref}: ${netLabel(o.network)} ${o.plan} to ${maskPhone(o.phone)}, ${fmt(o.amount)}, cashback ${fmt2(o.cashback)}, ${final}. Balance code ${BALCODE[o.network]||''}`;
+ async function build(){blob=null;status('Preparing your receipt image…');
+  try{const c=await receiptCanvas(o,final,steps,showPhone);blob=await canvasBlob(c);
+   if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=URL.createObjectURL(blob);
+   const img=$('#receiptPreview');if(img)img.src=previewUrl;status('Branded receipt image ready to share.')}
+  catch(e){status('Receipt image could not be prepared. Tap Download PNG to retry.')}}
+ build();
+ const download=async()=>{if(!blob)await build();if(!blob)throw new Error('Receipt image unavailable');
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='omoodata-receipt-'+o.ref+'.png';
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)};
+ const shareBtn=$('#shareReceiptImg');
+ if(shareBtn)shareBtn.onclick=async()=>{shareBtn.disabled=true;const old=shareBtn.textContent;shareBtn.textContent='Preparing image…';
+  try{if(!blob)await build();if(!blob)throw new Error('Receipt image unavailable');
+   const file=new File([blob],'omoodata-receipt-'+o.ref+'.png',{type:'image/png'});
+   if(navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]}))){
+    shareBtn.textContent='Sharing…';await navigator.share({title:'OmooData receipt',text,files:[file]});status('Receipt image shared.')}
+   else{await download();status('Sharing images is not supported here — PNG downloaded instead.')}}
+  catch(e){if(e&&e.name==='AbortError')status('Share cancelled — your receipt image is still ready.');
+   else{try{await download();status('Share failed — PNG downloaded instead.')}catch(_){status('Could not share or download. Try again.')}}}
+  finally{shareBtn.disabled=false;shareBtn.textContent=old}};
+ const dl=$('#downloadReceipt');if(dl)dl.onclick=async()=>{dl.disabled=true;
+  try{await download();status('Receipt PNG downloaded.')}catch(e){status(e.message||'Download failed. Try again.')}finally{dl.disabled=false}};
+ const cp=$('#copyReceipt');if(cp)cp.onclick=async()=>{try{await navigator.clipboard.writeText(text);status('Receipt text copied.')}
+  catch(e){status('Copy is not available here — use Share receipt image.')}};
+ const tg=$('#togglePhone');if(tg)tg.onclick=async()=>{showPhone=!showPhone;tg.textContent=showPhone?'Hide number':'Show number';await build()}}
 function renderFam(){$('#famMembers').innerHTML=fam.map((m,i)=>`<div class="fam"><label>Name<input data-f="${i}" data-k="name" value="${esc(m.name)}"></label><label>Phone<input data-f="${i}" data-k="phone" value="${esc(m.phone||'')}"></label>
  <label>Network<select data-f="${i}" data-k="network">${['MTN','Airtel','T2','Glo'].map(n=>`<option value="${n}" ${n===m.network?'selected':''}>${netLabel(n)}</option>`).join('')}</select></label>
  <label>%<input type="number" min="1" max="100" data-f="${i}" data-k="pct" value="${esc(m.pct)}"></label><button class="link" data-rm="${i}" aria-label="Remove member">Remove</button></div>`).join('');
