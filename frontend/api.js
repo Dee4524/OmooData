@@ -41,7 +41,8 @@ const Api = (() => {
       if (await refreshPromise) return live(path, opt, false);
       localStorage.removeItem('omd_access'); localStorage.removeItem('omd_refresh');
     }
-    if (!r.ok) { const e = new Error(data.error?.message || data.error?.code || ('HTTP ' + r.status));
+    if (!r.ok) { const FRIENDLY={SUBJECT_AND_BODY_REQUIRED:'Write a message first, then tap Send.',BODY_REQUIRED:'Write a message first, then tap Send.',ACCOUNT_EXISTS:'Account already exists. Log in instead.',INVALID_CREDENTIALS:'Wrong phone/email or password.',UNAUTHORIZED:'Please log in again.',INSUFFICIENT_FUNDS:'Wallet balance is not enough.'};
+      const e = new Error(FRIENDLY[data.error?.code] || data.error?.message || data.error?.code || ('HTTP ' + r.status));
       e.status = r.status; throw e; }
     return data;
   }
@@ -63,8 +64,14 @@ const Api = (() => {
   const mapPlan = p => ({ id: p.id, label: p.kind === 'airtime' ? '₦' + (p.face_value_kobo/100) : p.name.split(' · ')[0],
     sub: p.kind === 'airtime' ? 'Airtime' : (p.validity_days + ' days · ' + p.plan_type),
     price: p.price_kobo / 100, network: NET_NAME[p.network] || p.network, raw: p });
+  const prettyPlan = o => { if (o.plan_name) return o.plan_name;
+    for (const list of Object.values(plansCache)) { const p = list.find(x => x.id === o.plan_id);
+      if (p) return p.label + ' · ' + p.sub; }
+    const m = String(o.plan_id||'').match(/-(\d+(?:\.\d+)?gb|\d+mb|airtime-(\d+))/i);
+    if (m) return m[2] ? '₦' + m[2] + ' airtime' : m[1].toUpperCase() + ' data';
+    return 'Data plan'; };
   const mapOrder = o => ({ id: o.id, ref: 'OMD-' + o.id.slice(0, 8).toUpperCase(),
-    network: NET_NAME[o.network] || o.network, plan: o.plan_name || o.plan_id, phone: o.recipient_phone,
+    network: NET_NAME[o.network] || o.network, plan: prettyPlan(o), phone: o.recipient_phone,
     amount: o.price_kobo / 100, status: o.status, cashback: (o.cashback_kobo || 0) / 100,
     at: new Date(o.created_at).toLocaleString('en-NG'), raw: o });
 
@@ -107,7 +114,9 @@ const Api = (() => {
     },
     async logout() { if (MODE === 'live' && localStorage.omd_refresh)
         await post('/auth/logout', { refresh_token: localStorage.omd_refresh }).catch(() => {});
-      localStorage.removeItem('omd_access'); localStorage.removeItem('omd_refresh'); },
+      clearTokens(); user = null; walletCache = { balance: 0, coins: 0, cumulative: 0 };
+      ordersCache = []; rewardsCache = null; beneficiariesCache = [];
+      this._ticketId = null; this._lastFamily = null; },
     async requestReset(id) { if (MODE === 'live') return post('/auth/password-recovery/request', { identifier: id.trim() }); },
     async reset(id, otp, pw) {
       if (MODE === 'mock') { if (otp !== '123456') throw new Error('Wrong code (demo: 123456)'); return true; }
@@ -189,7 +198,7 @@ const Api = (() => {
         pct: l.percent, gb: (l.delivered_mb/1024).toFixed(1),
         plan: l.items.map(i => i.plan_name || i.plan_id).join(' + ') || '—',
         price: l.cost_kobo/100, cashback: l.cashback_kobo/100,
-        leftover: d.quote.leftover_kobo/100, total: d.quote.total_cost_kobo/100 }));
+        leftover: d.quote.leftover_kobo/100, total: d.quote.total_cost_kobo/100, targetGb: l.target_mb ? (l.target_mb/1024).toFixed(2) : null, deliveredGb: (l.delivered_mb/1024).toFixed(2), totalDeliveredGb: (d.quote.total_delivered_mb/1024).toFixed(2) }));
     },
     async _familyCircle(members) {
       const payload = members.map(m => ({ name: m.name, phone: m.phone,
