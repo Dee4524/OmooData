@@ -56,7 +56,7 @@ test("http final: family, beneficiaries, support, notifications, airtime, header
     assert.ok(recent.length >= 2);
 
     const airtime = ((await (await fetch(`${base}/v1/catalogue/plans?kind=airtime&network=GLO`, { headers: auth(token) })).json()) as any).plans;
-    assert.equal(airtime.length, 4);
+    assert.equal(airtime.length, 7); // quick amounts; custom typed amount also available
     assert.equal(airtime[0].cashback_note_key, "catalogue.glo_no_cashback");
 
     const ticketRes = await post(base, "/v1/support/tickets", token, {

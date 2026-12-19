@@ -155,7 +155,10 @@ export class FamilyService {
   // ---- Quoting: closest official plans per member ----
   private pricedDataPlans(network: NetworkCode): PricedPlan[] {
     return [...this.catalogue.plans.values()]
-      .filter((p) => p.active && p.kind === "data" && p.network === network)
+      // Monthly plans only: daily/weekly are cheaper per GB, so an
+      // MB-optimising matcher would stack 1-day plans that expire
+      // before family members can use them.
+      .filter((p) => p.active && p.kind === "data" && p.network === network && p.validity_days >= 30)
       .map((plan) => ({ plan, price_kobo: this.catalogue.currentPrice(plan.id)?.price_kobo ?? 0 }))
       .filter((p) => p.price_kobo > 0)
       .sort((a, b) => a.plan.size_mb - b.plan.size_mb);

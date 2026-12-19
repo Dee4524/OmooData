@@ -7,7 +7,7 @@ import { ApiError, badRequest, errorBody, notFound } from "../errors.ts";
 import { AuditLog } from "../audit.ts";
 import { Settings } from "../settings.ts";
 import { AuthService, type OtpDelivery } from "../auth/service.ts";
-import { Catalogue, NETWORKS } from "../catalogue/catalogue.ts";
+import { AIRTIME_CUSTOM_MAX_KOBO, AIRTIME_CUSTOM_MIN_KOBO, Catalogue, NETWORKS } from "../catalogue/catalogue.ts";
 import { Ledger, type Now } from "../ledger/ledger.ts";
 import { OrderService, publicOrder } from "../orders/orders.ts";
 import { PaymentService, publicPayment } from "../payments/payments.ts";
@@ -319,7 +319,7 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
       }
       if (method === "GET" && path === "/v1/catalogue/plans") {
         const network = url.searchParams.get("network") ?? undefined;
-        return send(res, 200, { plans: catalogue.listPlans(network, url.searchParams.get("kind") ?? undefined) }, requestId);
+        return send(res, 200, { plans: catalogue.listPlans(network, url.searchParams.get("kind") ?? undefined), airtime_custom: { min_kobo: AIRTIME_CUSTOM_MIN_KOBO, max_kobo: AIRTIME_CUSTOM_MAX_KOBO } }, requestId);
       }
       if (method === "POST" && path === "/v1/catalogue/quote") {
         const b = await readJson(req);

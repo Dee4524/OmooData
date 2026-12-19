@@ -19,6 +19,7 @@ export interface BuyRequest {
   network: string;
   recipient_phone: string;
   provider_cost_kobo: number;
+  face_value_kobo?: number | null; // airtime amount to deliver (custom amounts incl.)
 }
 export type BuyResult =
   | { outcome: "success"; provider_reference: string }

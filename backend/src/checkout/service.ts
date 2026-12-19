@@ -275,7 +275,7 @@ export class CheckoutService {
       throw new ApiError(409, "ORDER_NOT_FULFILLABLE", "error.invalid_transition");
     }
     if (order.status === "paid") orders.transition(order, "processing", "provider_buy_started");
-    const plan = catalogue.plans.get(order.plan_id);
+    const plan = catalogue.resolvePlan(order.plan_id);
     const maxAttempts = this.deps.providerMaxAttempts ?? 3;
 
     while (order.provider_attempts < maxAttempts) {
@@ -290,6 +290,7 @@ export class CheckoutService {
           network: order.network,
           recipient_phone: order.recipient_phone,
           provider_cost_kobo: order.provider_cost_kobo,
+          face_value_kobo: plan?.face_value_kobo ?? null,
         });
       } catch (err) {
         // A thrown buy is AMBIGUOUS (it may have landed): never retry

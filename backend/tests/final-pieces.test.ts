@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 test("airtime catalogue: denominations all networks, Glo no cashback, orders reuse", async () => {
   const c = new Catalogue();
   const airtime = c.listPlans(undefined, "airtime") as any[];
-  assert.equal(airtime.length, 16);
+  assert.equal(airtime.length, 28); // 7 quick amounts x 4 networks (+ custom typed amount)
   assert.equal(new Set(airtime.map((p) => p.network)).size, 4);
   const glo = c.quote({ plan_id: "glo-airtime-500", recipient_phone: "08051234567", payment_method: "wallet" }) as any;
   assert.equal(glo.kind, "airtime");

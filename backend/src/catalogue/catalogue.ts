@@ -20,7 +20,7 @@ export interface PlanPrice {
 export const NETWORKS: Network[] = [
   { code: "MTN", name: "MTN", balance_code: "*323*4#" },
   { code: "AIRTEL", name: "Airtel", balance_code: "*323#" },
-  { code: "T2", name: "T2", balance_code: "*228#" },
+  { code: "T2", name: "9mobile", balance_code: "*228#" },
   { code: "GLO", name: "Glo", balance_code: "*323#" },
 ];
 
@@ -47,11 +47,76 @@ export const SEED_PRICES: PlanPrice[] = [
 ];
 
 
+// Full placeholder data range per network (Ahmed flagged 1-2 options,
+// 2026-12-19): daily / weekly / monthly, 500MB-20GB. Prices are still
+// PLACEHOLDER until Phase 0 Gsubz pricing replaces them; the seven anchor
+// plans above keep their original ids/prices and win on duplicate ids.
+const DATA_VARIANTS: Array<[number, number]> = [ // [size_mb, validity_days]
+  [512, 1], [1024, 1], [2048, 1],
+  [1024, 7], [2048, 7], [5120, 7],
+  [512, 30], [1024, 30], [2048, 30], [3072, 30],
+  [5120, 30], [10240, 30], [15360, 30], [20480, 30],
+];
+const DATA_NETWORKS: Array<{ network: NetworkCode; slug: string; plan_type: Plan["plan_type"]; per_gb_naira: number; cost_ratio: number }> = [
+  { network: "MTN", slug: "mtn", plan_type: "SME", per_gb_naira: 380, cost_ratio: 0.92 },
+  { network: "AIRTEL", slug: "airtel", plan_type: "CG", per_gb_naira: 399, cost_ratio: 0.92 },
+  { network: "T2", slug: "t2", plan_type: "DIRECT", per_gb_naira: 500, cost_ratio: 0.92 },
+  { network: "GLO", slug: "glo", plan_type: "CG", per_gb_naira: 399, cost_ratio: 0.965 },
+];
+const sizeLabel = (mb: number) => (mb < 1024 ? `${mb / 512 * 500}MB` : `${mb / 1024}GB`);
+const sizeSlug = (mb: number) => sizeLabel(mb).toLowerCase();
+const validityFactor = (days: number) => (days === 1 ? 0.55 : days === 7 ? 0.8 : 1);
+const anchorIds = new Set(SEED_PLANS.map((p) => p.id));
+export const GENERATED_DATA_PLANS: Plan[] = [];
+export const GENERATED_DATA_PRICES: PlanPrice[] = [];
+for (const n of DATA_NETWORKS) {
+  for (const [mb, days] of DATA_VARIANTS) {
+    const id = `${n.slug}-${sizeSlug(mb)}-${days}d`;
+    if (anchorIds.has(id)) continue;
+    GENERATED_DATA_PLANS.push({
+      id, network: n.network,
+      name: `${sizeLabel(mb)} · ${days} day${days === 1 ? "" : "s"}`,
+      kind: "data", face_value_kobo: null, size_mb: mb, validity_days: days,
+      plan_type: n.plan_type,
+      provider_product_code: `PLACEHOLDER-${n.network}-${sizeLabel(mb)}-${days}D`,
+      active: true,
+    });
+    const priceNaira = Math.max(50, Math.round((mb / 1024) * n.per_gb_naira * validityFactor(days) / 5) * 5);
+    GENERATED_DATA_PRICES.push({
+      plan_id: id, price_kobo: priceNaira * 100,
+      provider_cost_kobo: Math.round(priceNaira * 100 * n.cost_ratio),
+      effective_from: "2026-12-19T00:00:00.000Z",
+    });
+  }
+}
+
+// Custom airtime: user types any whole-naira amount in this range
+// (Ahmed, 2026-12-19). Encoded in the plan id so orders/idempotency/
+// receipts carry the amount; server validates range, never trusts price.
+export const AIRTIME_CUSTOM_MIN_KOBO = 50_00;
+export const AIRTIME_CUSTOM_MAX_KOBO = 10_000_00;
+const CUSTOM_AIRTIME_RE = /^(mtn|airtel|t2|glo)-airtime-custom-(\d+)$/;
+const SLUG_NETWORK: Record<string, NetworkCode> = { mtn: "MTN", airtel: "AIRTEL", t2: "T2", glo: "GLO" };
+export function customAirtimePlan(planId: string): Plan | null {
+  const m = CUSTOM_AIRTIME_RE.exec(planId);
+  if (!m) return null;
+  const faceKobo = Number(m[2]) * 100;
+  if (faceKobo < AIRTIME_CUSTOM_MIN_KOBO || faceKobo > AIRTIME_CUSTOM_MAX_KOBO) return null;
+  const network = SLUG_NETWORK[m[1]];
+  return {
+    id: planId, network, name: `₦${Number(m[2]).toLocaleString("en-NG")} airtime`,
+    kind: "airtime", size_mb: 0, face_value_kobo: faceKobo, validity_days: 0,
+    plan_type: "DIRECT",
+    provider_product_code: `PLACEHOLDER-${network}-AIRTIME-CUSTOM-${m[2]}`,
+    active: true,
+  };
+}
+
 // Airtime denominations (placeholder provider cost = 98% of face value,
 // pending Phase 0). Price = face value; cashback rules unchanged
 // (0.5% card/transfer, 1% wallet, NONE on Glo), margin guard still applies
 // (small card airtime may block: gateway fee eats the discount).
-const AIRTIME_DENOMINATIONS_KOBO = [100_00, 200_00, 500_00, 1000_00];
+const AIRTIME_DENOMINATIONS_KOBO = [50_00, 100_00, 200_00, 500_00, 1000_00, 2000_00, 5000_00];
 const AIRTIME_NETWORKS: Array<[NetworkCode, string]> = [
   ["MTN", "mtn"], ["AIRTEL", "airtel"], ["T2", "t2"], ["GLO", "glo"],
 ];
@@ -77,8 +142,8 @@ export const SEED_AIRTIME_PRICES: PlanPrice[] = SEED_AIRTIME_PLANS.map((plan) =>
 }));
 
 export class Catalogue {
-  plans = new Map([...SEED_PLANS, ...SEED_AIRTIME_PLANS].map((p) => [p.id, { ...p }]));
-  prices: PlanPrice[] = [...SEED_PRICES, ...SEED_AIRTIME_PRICES].map((p) => ({ ...p }));
+  plans = new Map([...SEED_PLANS, ...GENERATED_DATA_PLANS, ...SEED_AIRTIME_PLANS].map((p) => [p.id, { ...p }]));
+  prices: PlanPrice[] = [...SEED_PRICES, ...GENERATED_DATA_PRICES, ...SEED_AIRTIME_PRICES].map((p) => ({ ...p }));
 
   /** Insert-only: a price change is a new version, old rows stay for audit/orders. */
   addPriceVersion(price: PlanPrice): void {
@@ -94,8 +159,17 @@ export class Catalogue {
       .sort((a, b) => a.effective_from.localeCompare(b.effective_from));
     return eligible.at(-1) ?? null;
   }
+  /** Seeded plan, or a validated custom-airtime plan encoded in the id. */
+  resolvePlan(planId: string): Plan | null {
+    return this.plans.get(planId) ?? customAirtimePlan(planId);
+  }
   listPlans(network?: string, kind?: string): object[] {
     return [...this.plans.values()]
+      .sort((a, b) => a.kind === b.kind
+        ? (a.kind === "data"
+          ? a.validity_days - b.validity_days || a.size_mb - b.size_mb
+          : (a.face_value_kobo ?? 0) - (b.face_value_kobo ?? 0))
+        : a.kind === "data" ? -1 : 1)
       .filter((p) => p.active && (!network || p.network === network.toUpperCase())
         && (!kind || p.kind === kind.toLowerCase()))
       .map((p) => {
@@ -110,11 +184,22 @@ export class Catalogue {
       });
   }
   quote(input: { plan_id?: string; recipient_phone?: string; payment_method?: string; override_reason?: string }): object {
-    const plan = input.plan_id ? this.plans.get(input.plan_id) : undefined;
-    if (!plan || !plan.active) throw notFound();
+    const plan = input.plan_id ? this.resolvePlan(input.plan_id) : null;
+    if (!plan || !plan.active) {
+      if (input.plan_id && /-airtime-custom-/.test(input.plan_id)) {
+        throw badRequest("AIRTIME_AMOUNT_OUT_OF_RANGE");
+      }
+      throw notFound();
+    }
     const method = (input.payment_method ?? "transfer") as PaymentMethod;
     if (!["card", "transfer", "wallet"].includes(method)) throw badRequest("PAYMENT_METHOD_INVALID");
-    const price = this.currentPrice(plan.id);
+    // Custom airtime has no price row: price = face value, placeholder
+    // provider cost 98% (same assumption as fixed denominations).
+    const price = this.currentPrice(plan.id) ?? (plan.face_value_kobo
+      ? { plan_id: plan.id, price_kobo: plan.face_value_kobo,
+          provider_cost_kobo: Math.round(plan.face_value_kobo * 0.98),
+          effective_from: "2026-12-19T00:00:00.000Z" }
+      : null);
     if (!price) throw notFound();
     // Server prices from catalogue, never client amount.
     const margin: MarginResult = marginGuard({
