@@ -23,7 +23,7 @@ import { FamilyService, publicCircle, publicGift, publicSchedule } from "../fami
 import { BeneficiaryService, publicBeneficiary } from "../beneficiaries/beneficiaries.ts";
 import { SupportService, publicTicket } from "../support/support.ts";
 import { NotificationOutbox, publicNotification } from "../notifications/notifications.ts";
-import { RateLimiter, SECURITY_HEADERS, type RateLimitConfig } from "../security/security.ts";
+import { RateLimiter, SECURITY_HEADERS, STATIC_SECURITY_HEADERS, type RateLimitConfig } from "../security/security.ts";
 import type { StateRepository } from "../db/state-store.ts";
 import { AppPersistence, restoreServices, type PersistedServices } from "../db/persistence.ts";
 
@@ -120,7 +120,7 @@ const FRONTEND_CANDIDATES = [
   join(process.cwd(), "frontend"),
 ].filter(Boolean) as string[];
 const MIME: Record<string, string> = {
-  ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript",
+  ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
   ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".json": "application/json",
 };
 async function serveStatic(path: string, res: ServerResponse): Promise<boolean> {
@@ -130,7 +130,7 @@ async function serveStatic(path: string, res: ServerResponse): Promise<boolean> 
     const file = join(dir, normalize(rel));
     if (!file.startsWith(dir) || !existsSync(file)) continue;
     const body = await readFile(file);
-    res.writeHead(200, { "content-type": MIME[extname(rel)], "cache-control": "no-cache", ...SECURITY_HEADERS });
+    res.writeHead(200, { "content-type": MIME[extname(rel)], ...STATIC_SECURITY_HEADERS });
     res.end(body);
     return true;
   }
@@ -224,7 +224,7 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
       rateLimiter.check(req.socket.remoteAddress ?? "unknown", isAuthRoute);
       // Public: health + auth entry points + signed payment webhook.
       // Everything else is behind the login wall.
-      if (method === "GET" && (path === "/health" || path === "/v1/health")) {
+      if ((method === "GET" || method === "HEAD") && (path === "/health" || path === "/v1/health")) {
         const db = options.dbHealth
           ? await options.dbHealth().catch((e: Error) => ({ ok: false, latency_ms: 0, error: e.message }))
           : null;

@@ -14,6 +14,21 @@ export const SECURITY_HEADERS: Record<string, string> = {
   "strict-transport-security": "max-age=31536000; includeSubDomains",
 };
 
+// Static frontend needs its own CSP: the API policy above
+// (default-src 'none') blocks styles.css/api.js/app.js/logo when
+// applied to index.html, leaving an unstyled page stuck on
+// "Connecting…". Allow same-origin assets + API calls only;
+// 'unsafe-inline' is for style="" attributes in app.js templates
+// (no inline scripts — print button is wired in app.js).
+export const STATIC_SECURITY_HEADERS: Record<string, string> = {
+  ...SECURITY_HEADERS,
+  "cache-control": "no-cache",
+  "content-security-policy":
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+    "img-src 'self' data:; connect-src 'self'; font-src 'self'; " +
+    "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+};
+
 export interface RateLimitConfig {
   windowMs: number;
   maxPerWindow: number;       // general API

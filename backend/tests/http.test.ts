@@ -61,11 +61,32 @@ test("root serves bundled frontend login wall, API stays behind auth", async () 
     const html = await root.text();
     assert.match(html, /OmooData/);
     assert.doesNotMatch(html, /UNAUTHORIZED/);
-    for (const asset of ["/styles.css", "/api.js", "/app.js", "/assets/logo.svg"]) {
+    // CSP must allow same-origin assets or the page renders unstyled
+    // and stuck on "Connecting…" (API CSP is default-src 'none').
+    const csp = root.headers.get("content-security-policy") ?? "";
+    assert.match(csp, /style-src 'self'/);
+    assert.match(csp, /script-src 'self'/);
+    assert.match(csp, /img-src 'self'/);
+    assert.doesNotMatch(csp, /default-src 'none'/);
+    const mime: Record<string, RegExp> = {
+      "/styles.css": /text\/css/, "/api.js": /text\/javascript/,
+      "/app.js": /text\/javascript/, "/assets/logo.svg": /image\/svg\+xml/,
+    };
+    for (const asset of Object.keys(mime)) {
       const r = await fetch(`${base}${asset}`);
       assert.equal(r.status, 200, asset);
+      assert.match(r.headers.get("content-type") ?? "", mime[asset], asset);
+      // Every static asset must carry the static CSP, not the API
+      // default-src 'none' (live regression: stale push staging copy).
+      const assetCsp = r.headers.get("content-security-policy") ?? "";
+      assert.match(assetCsp, /default-src 'self'/, asset);
+      assert.doesNotMatch(assetCsp, /default-src 'none'/, asset);
+      assert.equal(r.headers.get("cache-control"), "no-cache", asset);
       await r.arrayBuffer();
     }
+    const health = await fetch(`${base}/v1/health`);
+    assert.equal(health.status, 200);
+    assert.match(health.headers.get("content-security-policy") ?? "", /default-src 'none'/);
     const blocked = await fetch(`${base}/v1/catalogue/plans`);
     assert.equal(blocked.status, 401);
   });

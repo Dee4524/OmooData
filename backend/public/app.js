@@ -33,7 +33,7 @@ function showReceipt(o){const steps=['Paid','Processing',o.status==='delivered'?
  $('#receipt').innerHTML=`<div class="receipt"><img src="assets/logo.svg"><h3 style="text-align:center">OmooData</h3><p style="text-align:center">Data sharp-sharp, refund sharp-sharp.</p>
  <div class="tracker">${steps.map(s=>`<span class="done"><i></i>${s}</span>`).join('')}</div>
  <p>Ref: ${o.ref}<br>${o.network} · ${o.plan}<br>To: ${o.phone}<br>Amount: ${fmt(o.amount)}<br>Cashback: ${fmt(o.cashback)}<br>Balance code: *312#</p>
- <span class="stamp">${o.status==='delivered'?'DELIVERED':'REFUND INITIATED'}</span><button class="primary" onclick="window.print()">Download / Share</button></div>`}
+ <span class="stamp">${o.status==='delivered'?'DELIVERED':'REFUND INITIATED'}</span><button class="primary" id="printReceipt">Download / Share</button></div>`;const pr=$('#printReceipt');if(pr)pr.onclick=()=>window.print()}
 function renderFam(){$('#famMembers').innerHTML=fam.map((m,i)=>`<div class="fam"><label>Name<input data-f="${i}" data-k="name" value="${m.name}"></label><label>Phone<input data-f="${i}" data-k="phone" value="${m.phone||''}"></label>
  <label>Network<select data-f="${i}" data-k="network">${['MTN','Airtel','T2','Glo'].map(n=>`<option ${n===m.network?'selected':''}>${n}</option>`).join('')}</select></label>
  <label>%<input type="number" data-f="${i}" data-k="pct" value="${m.pct}"></label></div>`).join('');
