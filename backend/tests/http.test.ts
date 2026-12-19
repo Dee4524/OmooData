@@ -52,3 +52,21 @@ test("health public, catalogue behind login wall, signup unlocks", async () => {
     assert.equal(quoteBody.quote.price_kobo, 199500);
   });
 });
+
+test("root serves bundled frontend login wall, API stays behind auth", async () => {
+  await withServer(async (base) => {
+    const root = await fetch(`${base}/`);
+    assert.equal(root.status, 200);
+    assert.match(root.headers.get("content-type") ?? "", /text\/html/);
+    const html = await root.text();
+    assert.match(html, /OmooData/);
+    assert.doesNotMatch(html, /UNAUTHORIZED/);
+    for (const asset of ["/styles.css", "/api.js", "/app.js", "/assets/logo.svg"]) {
+      const r = await fetch(`${base}${asset}`);
+      assert.equal(r.status, 200, asset);
+      await r.arrayBuffer();
+    }
+    const blocked = await fetch(`${base}/v1/catalogue/plans`);
+    assert.equal(blocked.status, 401);
+  });
+});

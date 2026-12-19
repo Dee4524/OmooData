@@ -1,0 +1,185 @@
+// OmooData API layer — Stage 4: LIVE against backend /v1 by default when
+// served over http(s) (backend serves this frontend, one origin).
+// Mock fallback (labelled): open with ?mock=1 or via file:// — demo data only,
+// no real money either way (backend payments/provider are test-mode mocks).
+const Api = (() => {
+  const params = new URLSearchParams(location.search);
+  const MODE = (params.has('mock') || location.protocol === 'file:') ? 'mock' : 'live';
+  const BASE = params.get('api') || '/v1';
+  const NET = { MTN: 'MTN', Airtel: 'AIRTEL', T2: 'T2', Glo: 'GLO' };
+  const NET_NAME = { MTN: 'MTN', AIRTEL: 'Airtel', T2: 'T2', GLO: 'Glo' };
+  let user = null, walletCache = { balance: 0, coins: 0, cumulative: 0 },
+    ordersCache = [], plansCache = {}, rewardsCache = null, beneficiariesCache = [];
+  const idem = () => 'web-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+
+  async function live(path, opt = {}, retry = true) {
+    const r = await fetch(BASE + path, {
+      ...opt,
+      headers: { 'content-type': 'application/json',
+        ...(localStorage.omd_access ? { authorization: 'Bearer ' + localStorage.omd_access } : {}),
+        ...(opt.headers || {}) },
+    });
+    const data = await r.json().catch(() => ({}));
+    if (r.status === 401 && retry && localStorage.omd_refresh && !path.startsWith('/auth/')) {
+      const rr = await fetch(BASE + '/auth/refresh', { method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ refresh_token: localStorage.omd_refresh }) });
+      if (rr.ok) { const t = (await rr.json()).tokens; saveTokens(t); return live(path, opt, false); }
+    }
+    if (!r.ok) throw new Error(data.error?.message || data.error?.code || ('HTTP ' + r.status));
+    return data;
+  }
+  const post = (path, body) => live(path, { method: 'POST', body: JSON.stringify(body || {}) });
+  function saveTokens(t) { if (!t) return;
+    localStorage.omd_access = t.access_token; localStorage.omd_refresh = t.refresh_token; }
+  const isEmail = id => id.includes('@');
+
+  // ---- mock state (fallback only) ----
+  let mWallet = 250000, mCoins = 820, mCum = 850000;
+  const M_PLANS = { MTN: [['1GB',30,415],['5GB',30,1799]], Airtel: [['1GB',30,399],['10GB',30,3990]],
+    T2: [['2GB',30,1000]], Glo: [['1GB',30,399],['5GB',30,1995]] };
+  let mOrders = [{ ref:'OMD-DEMO', network:'MTN', plan:'5GB · 30 days', phone:'0803•••4567',
+    amount:1799, status:'delivered', cashback:18, at:'Demo' }];
+
+  const mapPlan = p => ({ id: p.id, label: p.kind === 'airtime' ? '₦' + (p.face_value_kobo/100) : p.name.split(' · ')[0],
+    sub: p.kind === 'airtime' ? 'Airtime' : (p.validity_days + ' days · ' + p.plan_type),
+    price: p.price_kobo / 100, network: NET_NAME[p.network] || p.network, raw: p });
+  const mapOrder = o => ({ id: o.id, ref: 'OMD-' + o.id.slice(0, 8).toUpperCase(),
+    network: NET_NAME[o.network] || o.network, plan: o.plan_id, phone: o.recipient_phone,
+    amount: o.price_kobo / 100, status: o.status, cashback: (o.cashback_kobo || 0) / 100,
+    at: new Date(o.created_at).toLocaleString('en-NG'), raw: o });
+
+  async function refresh() {
+    if (MODE === 'mock') { walletCache = { balance: mWallet/100, coins: mCoins, cumulative: mCum/100 };
+      ordersCache = mOrders; return; }
+    const [w, r, o, plans, ben] = await Promise.all([
+      live('/wallet'), live('/rewards'), live('/orders'),
+      live('/catalogue/plans'), live('/beneficiaries')]);
+    rewardsCache = r.rewards;
+    walletCache = { balance: w.wallet.wallet_balance_kobo / 100,
+      coins: w.wallet.coins_balance,
+      cumulative: (r.rewards.checkin?.cumulative_delivered_kobo || 0) / 100 };
+    ordersCache = o.orders.map(mapOrder);
+    plansCache = {};
+    plans.plans.forEach(p => { const k = (NET_NAME[p.network] || p.network) + ':' + p.kind;
+      (plansCache[k] = plansCache[k] || []).push(mapPlan(p)); });
+    beneficiariesCache = ben.beneficiaries;
+  }
+
+  return {
+    mode: MODE, refresh,
+    async signup(name, id, pw) {
+      if (MODE === 'mock') { await wait(200); user = { name: name || 'Ahmed' }; await refresh(); return user; }
+      const body = { name, password: pw, ...(isEmail(id) ? { email: id } : { phone: id }) };
+      const d = await post('/auth/signup', body); saveTokens(d.tokens); user = d.user;
+      await refresh(); return user;
+    },
+    async login(id, pw) {
+      if (MODE === 'mock') { await wait(200); user = { name: 'Ahmed' }; await refresh(); return user; }
+      const d = await post('/auth/login', { identifier: id, password: pw });
+      saveTokens(d.tokens); user = d.user; await refresh(); return user;
+    },
+    async logout() { if (MODE === 'live' && localStorage.omd_refresh)
+        await post('/auth/logout', { refresh_token: localStorage.omd_refresh }).catch(() => {});
+      localStorage.removeItem('omd_access'); localStorage.removeItem('omd_refresh'); },
+    async requestReset(id) { if (MODE === 'live') return post('/auth/password-recovery/request', { identifier: id }); },
+    async reset(id, otp, pw) {
+      if (MODE === 'mock') { if (otp !== '123456') throw new Error('Wrong code (demo: 123456)'); return true; }
+      return post('/auth/password-recovery/reset', { identifier: id, otp, new_password: pw });
+    },
+    plans(net, kind) {
+      if (MODE === 'live') return plansCache[net + ':' + kind] || [];
+      return kind === 'airtime' ? [100,200,500,1000].map(a => ({ id:'mock-air-'+a, label:'₦'+a, sub:'Airtime', price:a }))
+        : (M_PLANS[net] || []).map(p => ({ id:'mock-'+net+p[0], label:p[0], sub:p[1]+' days', price:p[2] }));
+    },
+    async quote(net, plan, phone, pay) {
+      if (MODE === 'mock') return null;
+      const d = await post('/catalogue/quote', { plan_id: plan.id, recipient_phone: phone,
+        payment_method: pay === 'wallet' ? 'wallet' : 'card' });
+      return d.quote; // price/cashback_kobo/warning_key from server
+    },
+    wallet() { return walletCache; },
+    rewards() { return rewardsCache; },
+    async topup(n) { // naira; live = test-mode gateway initialise + simulate-success
+      if (MODE === 'mock') { mWallet += n * 100; await refresh(); return walletCache; }
+      const d = await post('/wallet/topup', { amount_kobo: n * 100, payment_method: 'card',
+        idempotency_key: idem() });
+      await post('/payments/' + encodeURIComponent(d.payment.reference) + '/mock/simulate-success', {});
+      await refresh(); return walletCache;
+    },
+    async buy(net, plan, phone, pay) {
+      if (MODE === 'mock') { await wait(400);
+        const rate = net === 'Glo' ? 0 : pay === 'wallet' ? .01 : .005;
+        if (pay === 'wallet' && mWallet < plan.price * 100) throw new Error('Wallet balance too low');
+        if (pay === 'wallet') mWallet -= plan.price * 100;
+        const o = { ref:'OMD-'+Math.floor(1000+Math.random()*9000), network:net,
+          plan: plan.label+' · '+plan.sub, phone, amount: plan.price, status:'delivered',
+          cashback: Math.round(plan.price*rate), at:'Just now' };
+        mOrders.unshift(o); mCum += plan.price*100; await refresh(); return o; }
+      const d = await post('/orders', { plan_id: plan.id, recipient_phone: phone,
+        payment_method: pay === 'wallet' ? 'wallet' : 'card', idempotency_key: idem() });
+      let order = d.order;
+      if (order.status === 'awaiting_payment' && d.payment) { // test-mode mock gateway
+        const s = await post('/payments/' + encodeURIComponent(d.payment.reference) + '/mock/simulate-success', {});
+        if (s.order) order = s.order;
+      }
+      await refresh();
+      const mapped = mapOrder(order);
+      mapped.plan = plan.label + ' · ' + plan.sub;
+      return mapped;
+    },
+    orders() { return ordersCache; },
+    async tracker(id) { if (MODE === 'mock' || !id) return null; return live('/orders/' + id); },
+    async checkin() {
+      if (MODE === 'mock') { if (mCum < 1000000) throw new Error('Check-in unlocks after ₦10,000 purchases.');
+        mCoins += 10; await refresh(); return mCoins; }
+      const d = await post('/rewards/check-in', { idempotency_key: idem() });
+      await refresh(); return d.rewards.coins_balance;
+    },
+    async redeem() {
+      if (MODE === 'mock') { if (mCoins < 1000) throw new Error('Need 1,000 coins. You have ' + mCoins);
+        mCoins -= 1000; mWallet += 5000; await refresh(); return walletCache; }
+      await post('/rewards/redeem', { coins: 1000, idempotency_key: idem() });
+      await refresh(); return walletCache;
+    },
+    beneficiaries() { return beneficiariesCache; },
+    async addBeneficiary(label, phone, net) {
+      if (MODE === 'mock') return null;
+      const d = await post('/beneficiaries', { label, phone, network: NET[net] || net });
+      await refresh(); return d.beneficiary;
+    },
+    // Family: live creates/reuses a circle then quotes server-side.
+    async familyQuote(totalGb, members) {
+      if (MODE === 'mock') return members.map(m => ({ ...m, gb:(totalGb*m.pct/100).toFixed(1),
+        plan:'closest plan', price:0, cashback:0 }));
+      const circle = await this._familyCircle(members);
+      const d = await post('/family/circles/' + circle.id + '/quote', { total_mb: Math.round(totalGb * 1024) });
+      this._lastFamily = { circleId: circle.id, totalGb, quote: d.quote };
+      return d.quote.lines.map(l => ({ name: l.name, network: NET_NAME[l.network] || l.network,
+        pct: l.percent, gb: (l.delivered_mb/1024).toFixed(1),
+        plan: l.items.map(i => i.plan_id).join(' + ') || '—',
+        price: l.cost_kobo/100, cashback: l.cashback_kobo/100,
+        leftover: d.quote.leftover_kobo/100, total: d.quote.total_cost_kobo/100 }));
+    },
+    async _familyCircle(members) {
+      const payload = members.map(m => ({ name: m.name, phone: m.phone,
+        network: NET[m.network] || m.network, percent: m.pct }));
+      const existing = (await live('/family/circles')).circles[0];
+      if (existing) return live('/family/circles/' + existing.id,
+        { method: 'PATCH', body: JSON.stringify({ members: payload }) }).then(d => d.circle);
+      return post('/family/circles', { name: 'Family', members: payload }).then(d => d.circle);
+    },
+    async familyGift() {
+      if (MODE === 'mock' || !this._lastFamily) return null;
+      const d = await post('/family/circles/' + this._lastFamily.circleId + '/gift',
+        { total_mb: Math.round(this._lastFamily.totalGb * 1024), idempotency_key: idem() });
+      await refresh(); return d.gift;
+    },
+    async support(message) {
+      if (MODE === 'mock') return null;
+      const d = await post('/support/tickets', { subject: 'Support chat', body: message, category: 'general' });
+      return d.ticket;
+    },
+  };
+})();

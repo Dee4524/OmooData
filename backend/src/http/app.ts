@@ -110,6 +110,11 @@ const num = (v: unknown): number | undefined => (typeof v === "number" ? v : und
 // no CORS needed locally; CORS headers below cover split-origin dev).
 const FRONTEND_CANDIDATES = [
   process.env.FRONTEND_DIR,
+  // Bundled copy shipped inside backend/ so Docker/Railway (root
+  // directory = backend/) serves the login wall at / without the
+  // frontend/ sibling, which is outside the build context.
+  join(import.meta.dirname, "..", "..", "public"),
+  join(process.cwd(), "public"),
   join(process.cwd(), "..", "omoodata-frontend"),
   join(process.cwd(), "..", "frontend"),
   join(process.cwd(), "frontend"),

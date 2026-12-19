@@ -90,10 +90,12 @@ hard-cap only if you accept downtime). Check Estimated Usage after week 1.
 
 ## Serving the frontend
 
-Backend image currently contains API only (root directory `backend/`).
-Options when we wire Stage 4 publicly: (a) second Railway service for
-`frontend/` static files, or (b) copy `frontend/` into the image and set
-`FRONTEND_DIR`. Decide at staging deploy; API health does not depend on it.
+Frontend is bundled into the backend image at `backend/public/` (a copy
+of `frontend/`; keep the two in sync when editing UI files), the
+Dockerfile copies it and sets `FRONTEND_DIR=/app/public`. So `/` serves
+the login-wall `index.html` and `/v1/*` stays behind API auth. Logo is
+`assets/logo.svg` (the chosen emblem embedded as a data URI, so it
+ships as text; the PNG original stays in `frontend/assets/`).
 
 ## Local test (no Railway needed)
 
