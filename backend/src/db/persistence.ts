@@ -63,6 +63,9 @@ export function restoreServices(services: PersistedServices, snapshot: unknown):
     services[svc][field] = kind === "map" ? new Map(structuredClone(raw))
       : kind === "array" ? structuredClone(raw) : raw;
   }
+  // Catalogue seed merge: persisted snapshots must not freeze the
+  // catalogue at first-seed (new plans would never reach staging).
+  services.catalogue.mergeSeedCatalogue?.();
   rebuildDerivedIndexes(services);
 }
 

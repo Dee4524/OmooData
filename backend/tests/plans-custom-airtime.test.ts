@@ -52,3 +52,19 @@ test("frontend: custom airtime input wired, amount validated client-side", () =>
   assert.match(app, /airtime-custom-/);
   assert.match(app, /₦50–₦10,000/);
 });
+
+test("catalogue merge: persisted old snapshot gains full range, existing prices kept", () => {
+  const c = new Catalogue();
+  // Simulate pre-2026-12-19 persisted state: only anchor plans/prices.
+  for (const id of [...c.plans.keys()]) {
+    if (!["mtn-1gb-30d","mtn-5gb-30d","airtel-1gb-30d","airtel-10gb-30d","t2-2gb-30d","glo-1gb-30d","glo-5gb-30d"].includes(id)) c.plans.delete(id);
+  }
+  c.prices = c.prices.filter((x) => c.plans.has(x.plan_id));
+  // Admin/Phase 0 override with later effective date must survive merge.
+  c.addPriceVersion({ plan_id: "mtn-1gb-30d", price_kobo: 450_00, provider_cost_kobo: 400_00, effective_from: "2027-01-01T00:00:00.000Z" });
+  c.mergeSeedCatalogue();
+  for (const network of ["MTN", "AIRTEL", "T2", "GLO"]) {
+    assert.equal((c.listPlans(network, "data") as any[]).length, 14, network);
+  }
+  assert.equal(c.currentPrice("mtn-1gb-30d", new Date("2027-06-01"))?.price_kobo, 450_00);
+});

@@ -145,6 +145,20 @@ export class Catalogue {
   plans = new Map([...SEED_PLANS, ...GENERATED_DATA_PLANS, ...SEED_AIRTIME_PLANS].map((p) => [p.id, { ...p }]));
   prices: PlanPrice[] = [...SEED_PRICES, ...GENERATED_DATA_PRICES, ...SEED_AIRTIME_PRICES].map((p) => ({ ...p }));
 
+  /** Merge seed catalogue into restored/persisted state: add missing
+   *  plans/prices only, never overwrite existing rows (admin/Phase 0
+   *  price versions with later effective_from keep winning). Without
+   *  this, a persisted snapshot freezes the catalogue at first seed. */
+  mergeSeedCatalogue(): void {
+    for (const plan of [...SEED_PLANS, ...GENERATED_DATA_PLANS, ...SEED_AIRTIME_PLANS]) {
+      if (!this.plans.has(plan.id)) this.plans.set(plan.id, { ...plan });
+    }
+    const have = new Set(this.prices.map((x) => `${x.plan_id}|${x.effective_from}`));
+    for (const price of [...SEED_PRICES, ...GENERATED_DATA_PRICES, ...SEED_AIRTIME_PRICES]) {
+      const k = `${price.plan_id}|${price.effective_from}`;
+      if (!have.has(k)) { this.prices.push({ ...price }); have.add(k); }
+    }
+  }
   /** Insert-only: a price change is a new version, old rows stay for audit/orders. */
   addPriceVersion(price: PlanPrice): void {
     if (!this.plans.has(price.plan_id)) throw notFound();
