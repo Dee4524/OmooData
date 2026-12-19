@@ -67,7 +67,7 @@ const Api = (() => {
     amount:1799, status:'delivered', cashback:18, at:'Demo' }];
 
   const mapPlan = p => ({ id: p.id, label: p.kind === 'airtime' ? '₦' + (p.face_value_kobo/100) : p.name.split(' · ')[0],
-    sub: p.kind === 'airtime' ? 'Airtime' : (p.validity_days + ' days · ' + p.plan_type),
+    sub: p.kind === 'airtime' ? 'Airtime' : (p.validity_days + (p.validity_days===1?' day':' days') + ' · ' + p.plan_type),
     price: p.price_kobo / 100, network: NET_NAME[p.network] || p.network, raw: p });
   const prettyPlan = o => { if (o.plan_name) return o.plan_name;
     for (const list of Object.values(plansCache)) { const p = list.find(x => x.id === o.plan_id);
