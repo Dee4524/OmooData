@@ -1,7 +1,8 @@
 // Stage 5: repository interfaces + real Postgres implementations for core
 // tables (users, orders, ledger, wallet) over a QueryExecutor (src/db/pg.ts
-// wraps the pg Pool). Services still run on in-memory stores until the
-// service-by-service swap; these repos are tested against a fake executor
+// wraps the pg Pool). Service state persists via the state repository
+// (src/db/persistence.ts); these normalized repos are the query layer,
+// tested against a fake executor
 // locally and against Railway Postgres once DATABASE_URL exists. Without
 // an executor every call fails loudly (DbNotWiredError), never silently.
 import { createHash } from "node:crypto";
@@ -49,6 +50,22 @@ export interface Repositories {
   orders: OrderRepository;
   ledger: LedgerRepository;
   wallet: WalletRepository;
+  catalogue: TableRepository;
+  payments: TableRepository;
+  refunds: TableRepository;
+  rewards: TableRepository;
+  family: TableRepository;
+  beneficiaries: TableRepository;
+  support: TableRepository;
+  fraud: TableRepository;
+  admin: TableRepository;
+}
+/** Generic whitelisted-table repository for the remaining aggregates.
+ *  `table` must be one of the repository's allowed tables. */
+export interface TableRepository {
+  insert(table: string, row: Record<string, unknown>): Promise<void>;
+  findBy(table: string, column: string, value: unknown): Promise<Record<string, unknown> | null>;
+  listBy(table: string, column: string, value: unknown, limit?: number): Promise<Record<string, unknown>[]>;
 }
 
 const stub = (name: string): never => { throw new DbNotWiredError(name); };
@@ -170,7 +187,81 @@ export class PostgresRepositories implements Repositories {
         [`user:${userId}:wallet`, `user:${userId}:coins`, userId]);
     },
   };
+  private tableRepo(name: string): TableRepository {
+    const allowed = REPO_TABLES[name];
+    const check = (table: string, column?: string) => {
+      if (!allowed.includes(table)) throw new Error(`${name}: table ${table} not allowed`);
+      if (column && !TABLE_COLS[table].includes(column)) {
+        throw new Error(`${name}: column ${column} not allowed on ${table}`);
+      }
+    };
+    return {
+      insert: async (table, row) => {
+        check(table);
+        const { sql, params } = insertSql(table, TABLE_COLS[table], row);
+        await this.ready(`${name}.insert`).query(sql, params);
+      },
+      findBy: async (table, column, value) => {
+        check(table, column);
+        return (await this.ready(`${name}.findBy`)
+          .query(`SELECT * FROM ${table} WHERE ${column} = $1 LIMIT 1`, [value]))[0] ?? null;
+      },
+      listBy: async (table, column, value, limit = 100) => {
+        check(table, column);
+        const capped = Math.min(Math.max(1, Math.floor(limit)), 500);
+        return this.ready(`${name}.listBy`)
+          .query(`SELECT * FROM ${table} WHERE ${column} = $1 LIMIT ${capped}`, [value]);
+      },
+    };
+  }
+  catalogue: TableRepository = this.tableRepo("catalogue");
+  payments: TableRepository = this.tableRepo("payments");
+  refunds: TableRepository = this.tableRepo("refunds");
+  rewards: TableRepository = this.tableRepo("rewards");
+  family: TableRepository = this.tableRepo("family");
+  beneficiaries: TableRepository = this.tableRepo("beneficiaries");
+  support: TableRepository = this.tableRepo("support");
+  fraud: TableRepository = this.tableRepo("fraud");
+  admin: TableRepository = this.tableRepo("admin");
+
 }
+
+// Whitelisted columns per normalized table (migrations 003/006/008-013).
+const TABLE_COLS: Record<string, string[]> = {
+  plans: ["id","network","name","size_mb","validity_days","plan_type","provider_product_code","active","kind","face_value_kobo"],
+  plan_prices: ["id","plan_id","price_kobo","provider_cost_kobo","effective_from","created_by"],
+  payments: ["id","purpose","order_id","user_id","reference","amount_kobo","currency","method","gateway_fee_kobo","status","idempotency_key","effects_applied","paid_at"],
+  refunds: ["id","order_id","user_id","amount_kobo","destination","status","reason","gateway_refund_reference","cashback_reversed_kobo","attempts","completed_at"],
+  coin_lots: ["id","user_id","source","coins_original","coins_remaining","earned_at","expires_at","checkin_id"],
+  checkins: ["id","user_id","checkin_date","streak_day","base_coins","bonus_coins","coins_awarded","cap_status","idempotency_key"],
+  coin_redemptions: ["id","user_id","coins","amount_kobo","status","idempotency_key","lot_allocations","completed_at"],
+  family_circles: ["id","owner_user_id","name"],
+  family_members: ["id","circle_id","name","phone","network","detected_network","percent"],
+  family_gifts: ["id","circle_id","owner_user_id","mode","total_mb","budget_kobo","quote","leftover_credited_kobo","status","idempotency_key"],
+  family_schedules: ["id","circle_id","owner_user_id","mode","total_mb","budget_kobo","cadence","next_run_at","status","last_run_at","last_gift_id"],
+  beneficiaries: ["id","user_id","label","phone","network","detected_network","network_override"],
+  support_tickets: ["id","user_id","subject","category","order_id","status"],
+  support_messages: ["id","ticket_id","author_user_id","author_role","body"],
+  notification_outbox: ["id","user_id","channel","kind","message_key","payload","status","dedupe_key","sent_at"],
+  fraud_review_cases: ["id","user_id","recipient_phone","amount_kobo","plan_id","payment_method","device_id","decision","reasons","status","decided_at","decided_by","decision_reason","history"],
+  chargebacks: ["id","user_id","order_id","payment_reference","amount_kobo","reason","status","hold_id","recorded_by"],
+  account_holds: ["id","user_id","kind","reason","status","chargeback_id","created_by","released_at","released_by","release_reason"],
+  reconciliation_runs: ["id","date_wat","status","totals","mismatches","created_by"],
+  alert_queue: ["id","channel","kind","severity","message","payload","status","delivery","dedupe_key","sent_at"],
+  audit_log: ["id","actor_user_id","action","detail"],
+  settings: ["key","value","updated_by"],
+};
+const REPO_TABLES: Record<string, string[]> = {
+  catalogue: ["plans","plan_prices"],
+  payments: ["payments"],
+  refunds: ["refunds"],
+  rewards: ["coin_lots","checkins","coin_redemptions"],
+  family: ["family_circles","family_members","family_gifts","family_schedules"],
+  beneficiaries: ["beneficiaries"],
+  support: ["support_tickets","support_messages","notification_outbox"],
+  fraud: ["fraud_review_cases","chargebacks","account_holds"],
+  admin: ["reconciliation_runs","alert_queue","audit_log","settings"],
+};
 
 // ---- Migration runner (plan + checksum; apply needs a real executor) ----
 export interface MigrationFile { name: string; path: string; checksum: string; sql: string }

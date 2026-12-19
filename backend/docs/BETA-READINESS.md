@@ -1,7 +1,8 @@
 # OmooData Beta Readiness — what is finished vs blocked
 
 Backend pieces 1–15 are built and tested with **mocks/stubs only**:
-no real money, no provider/gateway keys, no deployment, no live DB.
+no real money, no provider/gateway keys, no deployment, no live DB yet
+(persistence code done + fake-executor tested; live proof = staging).
 Nothing below can be finished by code alone; each item needs Ahmed,
 a human reviewer, an external account, or money. **Do not put live
 keys in until the review gates are done.**
@@ -17,8 +18,11 @@ keys in until the review gates are done.**
   family percentage gifting (total/budget, closest plans, leftover
   wallet credit, recurring schedule records + due runner),
   beneficiaries/recent, support tickets, notifications outbox stub,
-  rate limiting/security headers/body cap, DB repository interfaces +
-  Postgres stubs + migration runner (dry-run), migrations 001–014.
+  rate limiting/security headers/body cap, DB repositories for all
+  aggregates + migration runner, migrations 001–015, repository-backed
+  state persistence (Postgres `app_state` write-through + boot hydrate
+  when `DATABASE_URL` set; in-memory otherwise), restart E2E tested
+  against a fake Postgres executor — 97/97 tests.
 
 ## Blocked — needs Ahmed / external accounts / money
 
@@ -26,7 +30,7 @@ keys in until the review gates are done.**
 |---|------|------------------------|--------|
 | 1 | **Phase 0 provider test** | Ahmed opens Gsubz account, funds **₦10,000 test float**, requests API upgrade (WhatsApp 0802 719 7702), runs ~30–50 real purchases across MTN/Airtel/T2/Glo (data + airtime): record real prices/costs, delivery time, failure modes, refund behaviour. Never paste the API key in chat. | Real prices (seed prices are placeholders), provider adapter wiring, margin confirmation |
 | 2 | **Payment gateway** | Ahmed opens Paystack/Flutterwave/Monnify account (Starter tier: BVN + ID), confirms refund-to-source mechanics, caps, settlement timing, DVA/transfer + card fees. Test keys first, live keys only after review gate #7. | Real card/transfer checkout, wallet top-up, refunds to source |
-| 3 | **Hosting + Postgres** | Ahmed chooses/pays Railway or Render (EU region, separate staging), managed Postgres, backups + restore test. Then: add pg driver, implement repository stubs, run `scripts/migrate.ts --apply`, swap in-memory stores. | Durability (state currently resets on restart), deployment |
+| 3 | **Hosting + Postgres** | Ahmed creates/pays Railway (recommended; EU region, separate staging), managed Postgres, backups + restore test, run `scripts/migrate.ts --apply`, verify persistence against live Postgres (restart test on staging). Repository swap already done in code. | Live durability proof, deployment |
 | 4 | **Domain + handles** | Buy omoodata.com (was available 2026-12-14: $6.48 first year Namecheap / $11.81 Porkbun), claim @omoodata Instagram/TikTok (appeared free), check X. | Public launch, email/OTP sender identity, WhatsApp verification |
 | 5 | **CAC + tax** | Register business (CAC), get Tax ID, confirm wallet licensing position (spend-only wallet, licensed gateway), NDPA/privacy docs, terms/refund policy pages. Starter gateway tier first; CAC before public money scale. | Scaling past gateway Starter caps, trust, legal |
 | 6 | **OTP + notification delivery** | Choose SMS/email sender (e.g. Termii/Resend), sender ID/domain verification, pay per-message. Wire outbox drain + OTP callback. WhatsApp Business number + Meta verification + templates for premium top-up. | Password recovery for real users, order/refund notifications |

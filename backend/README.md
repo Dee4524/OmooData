@@ -68,11 +68,16 @@ Services are framework-agnostic; swapping in Fastify later only touches
 `src/http/app.ts`.
 
 Postgres is the production database; `migrations/*.sql` are the schema.
-Stage 5 (Railway prep, no signup/spend yet): `pg` driver (`src/db/pg.ts`),
-core repositories users/orders/ledger/wallet, `Dockerfile`, DB-aware
-`/v1/health`, checklist in `docs/RAILWAY-SETUP.md`. Services still use
-in-memory stores until the per-service repository swap — tested next,
-before real users/money.
+Stage 5: `pg` driver (`src/db/pg.ts`), repositories for all aggregates
+(`src/db/repositories.ts`), `Dockerfile`, DB-aware `/v1/health`, checklist
+in `docs/RAILWAY-SETUP.md`. Repository swap done (option A, free, before
+Railway signup): with `DATABASE_URL` set, service state persists in
+Postgres `app_state` (migration 015) via a versioned state repository —
+write-through snapshot after every mutating request, hydrate on boot;
+without it, in-memory mode (local/tests, resets on restart). Proven by
+fake-executor + restart E2E tests (97/97); **not yet proven against a
+live Postgres** — first proof is Railway staging. Single-instance only
+until a per-entity async refactor (review gate before live money).
 
 Password hashing: **scrypt** (Node built-in, N=32768) for now. Argon2id is the
 target but needs a native dependency; hash format is versioned
@@ -252,9 +257,12 @@ events enqueue.
 checkout/provider/refunds (`kind: "airtime"`, `?kind=airtime`);
 placeholder cost 98% of face value, cashback rules unchanged (none on
 Glo; small card airtime can margin-block). DB layer
-(`src/db/repositories.ts`): repository interfaces, Postgres stubs that
-fail loudly (`DbNotWiredError`), migration listing/checksums/drift
-plan, `scripts/migrate.ts` dry-run CLI. No driver, no live DB.
+(`src/db/repositories.ts`): repository interfaces + Postgres
+implementations (users/orders/ledger/wallet + whitelisted table repos
+for catalogue/payments/refunds/rewards/family/beneficiaries/support/
+fraud/admin), migration listing/checksums/drift plan, `scripts/migrate.ts`
+dry-run/apply CLI. State persistence: `src/db/state-store.ts` +
+`src/db/persistence.ts` (see Stage 5 above).
 
 **15 Security + beta readiness** (`src/security/security.ts`,
 `docs/SECURITY.md`, `docs/BETA-READINESS.md`). Fixed-window rate
@@ -362,10 +370,13 @@ docs/SECURITY.md         security checklist (done vs beta gates)
 - Payments and provider are **mocks**: no real gateway/provider calls, no
   live keys, `mock-gateway.test` checkout URLs are fake. Real integration
   is a review gate after Phase 0.
-- In-memory stores mirror the Postgres schema; no live DB wired, so state
-  resets on restart. Crash-resume is proven against the in-memory intent
-  record + idempotent steps; the same design carries to Postgres, but
-  durability itself arrives with the DB swap.
+- With `DATABASE_URL`, state persists in Postgres `app_state` and
+  survives restart (fake-executor + restart E2E tested; live Postgres
+  proof pending Railway staging). Without it, in-memory mode resets on
+  restart. Snapshot is whole-app JSONB, single instance: fine for
+  staging/closed beta, not multi-instance scale — per-entity async
+  repositories are the pre-live-money refactor. Crash-resume is proven
+  against the intent record + idempotent steps.
 - Wallet top-up bounds (₦100–₦500,000) are placeholder product limits.
 - Platform float can go negative in the ledger (owner-funded "big pocket";
   a negative float is a reconciliation alarm, not a reason to block a
@@ -382,13 +393,14 @@ docs/SECURITY.md         security checklist (done vs beta gates)
 - Cap revenue is delivered-order gross in the window (not net margin);
   if platform revenue stalls, coin awards pause by design.
 - No deployment from this step. Notifications/Telegram/OTP delivery are
-  stubs; family schedules need a scheduler process; DB repositories are
-  interfaces + stubs until hosting/Postgres exists.
+  stubs; family schedules need a scheduler process; normalized-table
+  repositories exist but services persist via the state repository
+  until the per-entity refactor.
 
 ## Next pieces
 
 See `docs/BETA-READINESS.md`: Phase 0 provider test (₦10k float) →
-gateway test mode → hosting/Postgres + repository swap → human review
+gateway test mode → hosting/Postgres (live proof of persistence) → human review
 gates → OTP/notifications/Telegram → domain/CAC → float → closed beta
 → gradual launch. Nothing with live keys before the review gates.
 

@@ -1,5 +1,5 @@
 {
-  "description": "OmooData backend pieces 1-15: skeleton/auth/catalogue (data+airtime), ledger, orders, payments test-mode mock, provider mock, refunds/wallet, rewards, admin/reconciliation/alerts stub, fraud, family percentage gifting, beneficiaries, support tickets, notifications outbox stub, Stage 5 Railway/Postgres: pg driver, core repositories, migration runner, Dockerfile, security hardening. No real money, no keys, no deployment.",
+  "description": "OmooData backend pieces 1-15: skeleton/auth/catalogue (data+airtime), ledger, orders, payments test-mode mock, provider mock, refunds/wallet, rewards, admin/reconciliation/alerts stub, fraud, family percentage gifting, beneficiaries, support tickets, notifications outbox stub, Stage 5 Railway/Postgres: pg driver, repositories all aggregates, state persistence write-through/hydrate, migration runner, Dockerfile, security hardening. No real money, no keys, no deployment.",
   "engines": {
     "node": ">=22.6"
   },
@@ -13,7 +13,7 @@
     "migrate:apply": "node scripts/migrate.ts --apply"
   },
   "type": "module",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "dependencies": {
     "pg": "8.23.1"
   }

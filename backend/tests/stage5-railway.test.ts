@@ -61,7 +61,7 @@ test("stage5: ledger post is idempotent and wallet balance is derived", async ()
 
 test("stage5: migration apply runs pending in order, drift aborts", async () => {
   const files = listMigrations(join(root, "migrations"));
-  assert.equal(files.length, 14);
+  assert.equal(files.length, 15);
   const applied: Array<{ name: string; checksum: string }> = [];
   const { exec } = fakeDb((sql, params) => {
     if (sql.includes("SELECT name, checksum")) return [...applied];
@@ -71,7 +71,7 @@ test("stage5: migration apply runs pending in order, drift aborts", async () => 
     return [];
   });
   const first = await applyMigrations(exec, files);
-  assert.equal(first.applied.length, 14);
+  assert.equal(first.applied.length, 15);
   assert.equal(first.applied[0], "001_skeleton_settings_audit.sql");
   const second = await applyMigrations(exec, files);
   assert.equal(second.applied.length, 0);

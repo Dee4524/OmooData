@@ -24,6 +24,8 @@ import { BeneficiaryService, publicBeneficiary } from "../beneficiaries/benefici
 import { SupportService, publicTicket } from "../support/support.ts";
 import { NotificationOutbox, publicNotification } from "../notifications/notifications.ts";
 import { RateLimiter, SECURITY_HEADERS, type RateLimitConfig } from "../security/security.ts";
+import type { StateRepository } from "../db/state-store.ts";
+import { AppPersistence, restoreServices, type PersistedServices } from "../db/persistence.ts";
 
 // Plain Node http (zero runtime deps). Modular services are
 // framework-agnostic, so swapping in Fastify/NestJS later only touches
@@ -55,6 +57,7 @@ export interface App {
   support: SupportService;
   notifications: NotificationOutbox;
   rateLimiter: RateLimiter;
+  persistence: AppPersistence | null;
 }
 export interface AppOptions {
   now?: Now;
@@ -66,6 +69,11 @@ export interface AppOptions {
   rateLimitConfig?: Partial<RateLimitConfig>;
   // Stage 5: when DATABASE_URL is set, /v1/health also checks Postgres.
   dbHealth?: () => Promise<{ ok: boolean; latency_ms: number; error?: string }>;
+  // Stage 5 swap: state repository (Postgres app_state / in-memory).
+  // Mutating requests write-through a snapshot before responding;
+  // initialState (loaded by server.ts) hydrates services on boot.
+  stateRepository?: StateRepository;
+  initialState?: { snapshot: unknown; version: number } | null;
 }
 
 let maxBodyBytes = 64 * 1024;
@@ -90,7 +98,7 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
     throw badRequest("JSON_INVALID");
   }
 }
-function send(res: ServerResponse, status: number, body: object, requestId: string): void {
+function sendRaw(res: ServerResponse, status: number, body: object, requestId: string): void {
   res.writeHead(status, { "content-type": "application/json", "x-request-id": requestId, ...CORS, ...SECURITY_HEADERS });
   res.end(JSON.stringify(body));
 }
@@ -169,6 +177,14 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
   const support = new SupportService(now, notifications);
   const family = new FamilyService({ catalogue, ledger, checkout, now, notifications, audit });
   const rateLimiter = new RateLimiter(options.rateLimitConfig, now);
+  const persistedServices = {
+    auth, catalogue, audit, settings, ledger, orders, payments, refunds,
+    rewards, fraud, admin, alerts, family, beneficiaries, support, notifications,
+  } as unknown as PersistedServices;
+  if (options.initialState) restoreServices(persistedServices, options.initialState.snapshot);
+  const persistence = options.stateRepository
+    ? new AppPersistence(options.stateRepository, persistedServices, options.initialState?.version ?? 0)
+    : null;
   maxBodyBytes = rateLimiter.maxBodyBytes;
 
   const server = createServer(async (req, res) => {
@@ -176,6 +192,24 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
     const method = req.method ?? "GET";
+    // Write-through persistence: successful mutations snapshot to the
+    // state repository BEFORE the response; save failure = 500, never a
+    // silent success that a restart would lose.
+    const send = async (r: ServerResponse, status: number, body: object, rid: string): Promise<void> => {
+      if (persistence && ["POST", "PATCH", "PUT", "DELETE"].includes(method)) {
+        // Persist even on domain errors: failed logins, fraud cases and
+        // refund intents are state too. Only a would-be success becomes
+        // a 500 when the save fails.
+        try { await persistence.save(); }
+        catch (e) {
+          if (status < 400) {
+            return sendRaw(r, 500, errorBody(new ApiError(500, "PERSISTENCE_FAILED", "error.validation"), rid), rid);
+          }
+          console.error("persistence save failed on error response", e);
+        }
+      }
+      return sendRaw(r, status, body, rid);
+    };
     try {
       if (method === "OPTIONS") { res.writeHead(204, CORS); return res.end(); }
       if ((method === "GET" || method === "HEAD") && !path.startsWith("/v1") && path !== "/health") {
@@ -190,7 +224,7 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
           ? await options.dbHealth().catch((e: Error) => ({ ok: false, latency_ms: 0, error: e.message }))
           : null;
         const ok = db ? db.ok : true;
-        return send(res, ok ? 200 : 503, { ok, service: "omoodata-backend", version: "0.5.0", payments_mode: config.paymentsMode, provider_mode: config.providerMode, database: db ? (db.ok ? "ok" : "error") : "in_memory", ...(db ? { db_latency_ms: db.latency_ms } : {}), time: now().toISOString() }, requestId);
+        return send(res, ok ? 200 : 503, { ok, service: "omoodata-backend", version: "0.6.0", payments_mode: config.paymentsMode, provider_mode: config.providerMode, database: db ? (db.ok ? "ok" : "error") : (persistence ? persistence.mode : "in_memory"), persistence: persistence ? persistence.mode : "none", state_version: persistence?.currentVersion ?? null, ...(db ? { db_latency_ms: db.latency_ms } : {}), time: now().toISOString() }, requestId);
       }
       if (method === "POST" && path === "/v1/auth/signup") {
         const b = await readJson(req);
@@ -677,5 +711,5 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
     }
   });
 
-  return { server, auth, catalogue, audit, settings, ledger, orders, payments, wallet, refunds, provider, checkout, rewards, fraud, admin, alerts, family, beneficiaries, support, notifications, rateLimiter };
+  return { server, auth, catalogue, audit, settings, ledger, orders, payments, wallet, refunds, provider, checkout, rewards, fraud, admin, alerts, family, beneficiaries, support, notifications, rateLimiter, persistence };
 }

@@ -1,14 +1,17 @@
 # Stage 5 — Railway + Postgres setup (Ahmed's checklist)
 
 **Status: prep only. Nothing is signed up, deployed, or paid for yet.**
-Code is ready: `Dockerfile`, `pg` driver (`src/db/pg.ts`), core repositories
-(users/orders/ledger/wallet in `src/db/repositories.ts`), migration runner
-(`npm run migrate:apply`, migrations 001–014), DB-aware `/v1/health`.
+Code is ready: `Dockerfile`, `pg` driver (`src/db/pg.ts`), repositories
+for all aggregates (`src/db/repositories.ts`), migration runner
+(`npm run migrate:apply`, migrations 001–015), DB-aware `/v1/health`,
+and repository-backed state persistence: with `DATABASE_URL` set the app
+hydrates from Postgres `app_state` on boot and write-through saves after
+every mutating request.
 
-> Honest limit: services still run on in-memory stores. Stage 5 gives us the
-> real database + schema + repositories; swapping each service onto the
-> repositories is the next code step, done and tested before real users.
-> Do not put real money through it until that swap + human review gate.
+> Honest limit: persistence is proven by fake-executor + restart E2E
+> tests, not yet against a live Postgres — staging is that proof.
+> Whole-app snapshot = single instance only; per-entity async refactor
+> + human review gate before real money/multi-instance.
 
 ## Why Railway (recap)
 
@@ -96,7 +99,7 @@ Options when we wire Stage 4 publicly: (a) second Railway service for
 
 ```bash
 npm test              # includes Stage 5 fake-executor tests
-npm run migrate:dry   # lists 001-014 + checksums, applies nothing
+npm run migrate:dry   # lists 001-015 + checksums, applies nothing
 # With a local Postgres:
 DATABASE_URL=postgresql://user:pass@localhost:5432/omoodata npm run migrate:apply
 DATABASE_URL=... npm start   # /v1/health reports database:"ok"
@@ -104,7 +107,7 @@ DATABASE_URL=... npm start   # /v1/health reports database:"ok"
 
 ## What remains after staging is up
 
-1. Service-by-service swap from in-memory stores to repositories + tests.
+1. Verify persistence on live staging Postgres (signup -> restart service -> login/balance/order still there); backups + restore test.
 2. Phase 0 Gsubz test (₦10k float) → real prices/provider (Stage 6).
 3. Gateway Starter account + test webhooks (Stage 6).
 4. Human review gate before any live keys; OTP sender; Telegram bot.
