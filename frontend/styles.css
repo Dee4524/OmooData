@@ -1,3 +1,4 @@
+[hidden]{display:none!important}
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx);--bg:#f4fbf6;--card:#fff;--tx:#10231a;--mut:#5c7166;--gr:#0a7a42;--gr2:#06a854;--bd:#dcebe1}
 body[data-theme=dark]{--bg:#0c1712;--card:#15241c;--tx:#eaf6ef;--mut:#9db8aa;--bd:#243a2f}
 body[data-theme=sunset]{--bg:#fff4e8;--card:#fffaf3;--tx:#332016;--mut:#8a6a55;--gr:#d96c00;--gr2:#f08a1d;--bd:#f0ddc9}
