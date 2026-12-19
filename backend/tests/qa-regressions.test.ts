@@ -24,3 +24,23 @@ test("qa frontend: no ?api= credential redirect, XSS escaping, real statuses", (
   for (const f of ["app.js", "api.js", "index.html", "styles.css"])
     assert.equal(front(f), pub(f), f + " in sync");
 });
+
+test("browser QA: support/logout/forgot/receipt/family/labels/language/rewards", () => {
+  const api = pub("api.js"), app = pub("app.js"), html = pub("index.html");
+  assert.match(api, /SUBJECT_AND_BODY_REQUIRED:'Write a message first/);
+  assert.match(app, /Write a message first, then tap Send/);
+  assert.match(app, /Logged out\. Log in again/);
+  assert.doesNotMatch(app, /location\.reload\(\)/);
+  assert.match(html, /id="recId"/); assert.match(html, /id="sendRec"/);
+  assert.match(app, /Promise\.race\(\[navigator\.share/);
+  assert.match(app, /Receipt downloaded/);
+  assert.doesNotMatch(app, /name:'Mum'/);
+  assert.match(app, /target → gets/);
+  assert.match(app, /Wallet · no cashback/);
+  assert.match(app, /fmt2\(plan\.price\*r\)/);
+  assert.match(app, /BALCODE=\{MTN:'\*323\*4#'/);
+  assert.doesNotMatch(app, /modal\(e\.target\.value/);
+  assert.match(app, /coins = \$\{fmt2/);
+  assert.match(api, /prettyPlan/);
+  assert.match(html, /Choose an amount/);
+});

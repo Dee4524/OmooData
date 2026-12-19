@@ -134,7 +134,7 @@ export class Catalogue {
       if (detected && detected !== plan.network) warningKey = "catalogue.network_mismatch";
     }
     return {
-      plan_id: plan.id, kind: plan.kind, network: plan.network, recipient_phone: recipient,
+      plan_id: plan.id, plan_name: plan.name, kind: plan.kind, network: plan.network, recipient_phone: recipient,
       detected_network: detected, warning_key: warningKey,
       payment_method: method, ...margin,
     };

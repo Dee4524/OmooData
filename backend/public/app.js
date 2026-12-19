@@ -1,8 +1,10 @@
-const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],fmt=n=>'₦'+Number(n||0).toLocaleString();
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],fmt=n=>'₦'+Number(n||0).toLocaleString(undefined,{maximumFractionDigits:2});
+const fmt2=n=>'₦'+Number(n||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const STATUS={delivered:'✓ Delivered',awaiting_payment:'⏳ Awaiting payment',paid:'Paid — processing',processing:'Processing…',created:'Created',failed:'✗ Failed',refund_initiated:'↩ Refund initiated',refunded:'↩ Refunded',needs_review:'Under review'};
 const statusLabel=s=>STATUS[s]||esc(s);
-let mode='login',net='MTN',kind='data',pay='wallet',plan=null,showBal=true,fam=[{name:'Mum',phone:'08031234567',network:'MTN',pct:40},{name:'Brother',phone:'08021234567',network:'Airtel',pct:30},{name:'Sister',phone:'08051234567',network:'Glo',pct:30}];
+const BALCODE={MTN:'*323*4#',Airtel:'*323#',T2:'*228#',Glo:'*323#'};
+let mode='login',net='MTN',kind='data',pay='wallet',plan=null,showBal=true,fam=[{name:'',phone:'',network:'MTN',pct:50},{name:'',phone:'',network:'Glo',pct:50}];
 let modalAction=null;const modal=(t,onOk)=>{const msg=String(t||'').trim();if(!msg)return;modalAction=onOk||null;$('#modalText').textContent=msg;$('#modalOk').textContent=onOk?'Confirm':'OK';$('#modalCancel').hidden=!onOk;$('#modal').hidden=false};
 $('#modalOk').onclick=()=>{const a=modalAction;modalAction=null;$('#modal').hidden=true;if(a)a()};$('#modalCancel').onclick=()=>{modalAction=null;$('#modal').hidden=true;buyMsg('Cancelled — nothing was charged.')};
 function buyMsg(t){const el=$('#buyMsg');if(el)el.textContent=t||''}
@@ -15,17 +17,21 @@ $('#authForm').onsubmit=async e=>{e.preventDefault();$('#authMsg').textContent='
  const btn=$('#authBtn');btn.disabled=true;
  try{const u=mode==='login'?await Api.login($('#id').value.trim(),$('#pw').value):await Api.signup($('#name').value.trim(),$('#id').value.trim(),$('#pw').value);
  showApp(u)}catch(err){$('#authMsg').textContent=err.message||'Something went wrong. Try again.'}finally{btn.disabled=false}};
-$('#forgot').onclick=async()=>{const id=$('#id').value.trim();if(!id){$('#authMsg').textContent='Enter your phone or email first, then tap Forgot password.';return}
- $('#otpForm').hidden=false;try{await Api.requestReset(id);$('#authMsg').textContent='If that account exists, a recovery code was sent. OTP is only for password recovery.'}
+$('#forgot').onclick=async()=>{const id=($('#recId')?$('#recId').value:$('#id').value).trim()||$('#id').value.trim();
+ $('#otpForm').hidden=false;if($('#recId'))$('#recId').value=id;
+ if(!id){$('#authMsg').textContent='Enter your phone or email below, then tap Send recovery code.';if($('#recId'))$('#recId').focus();return}
+ try{await Api.requestReset(id);$('#authMsg').textContent='If that account exists, a recovery code was sent to '+id+'. Enter it below.'}
  catch(e){$('#authMsg').textContent=e.message||'Could not send code. Try again.'}};
-$('#otpForm').onsubmit=async e=>{e.preventDefault();try{await Api.reset($('#id').value,$('#otp').value,$('#newpw').value);modal('Password reset. Log in with new password.');$('#otpForm').hidden=true}catch(err){modal(err.message)}};
-$('#logout').onclick=async()=>{await Api.logout();location.reload()};
+const sendRec=$('#sendRec');if(sendRec)sendRec.onclick=()=>$('#forgot').click();
+$('#otpForm').onsubmit=async e=>{e.preventDefault();try{await Api.reset(($('#recId')?$('#recId').value:$('#id').value),$('#otp').value,$('#newpw').value);modal('Password reset. Log in with new password.');$('#otpForm').hidden=true}catch(err){modal(err.message)}};
+$('#logout').onclick=async()=>{await Api.logout();$('#app').hidden=true;$('#auth').hidden=false;
+ $('#pw').value='';setMode('login');$('#authMsg').textContent='Logged out. Log in again to continue.';$('#id').focus()};
 $$('#nav button').forEach(b=>b.onclick=()=>{$$('#nav button').forEach(x=>x.classList.toggle('on',x===b));$$('.page').forEach(p=>p.classList.toggle('on',p.dataset.page===b.dataset.p))});
 function renderWallet(){const w=Api.wallet();$('#bal').textContent=showBal?fmt(w.balance):'₦••••';
- $('#coins').textContent=showBal?w.coins+' coins · '+fmt(w.coins/20)+' value':'•••• coins';
+ $('#coins').textContent=showBal?w.coins+' coins · '+fmt2(w.coins/20)+' value':'•••• coins';
  $('#eye').setAttribute('aria-pressed',String(showBal));
  const r=Api.rewards&&Api.rewards();const streak=r&&r.checkin?` · streak ${r.checkin.streak_days||0} day(s)${r.checkin.checked_in_today?' · checked in today':''}`:'';
- $('#rew').innerHTML=`<b>${esc(w.coins)} coins</b><p class="muted">Cumulative purchases ${fmt(w.cumulative)} / ₦10,000 check-in unlock${esc(streak)}</p><progress max="10000" value="${Math.min(w.cumulative,10000)}" style="width:100%"></progress>`}
+ $('#rew').innerHTML=`<b>${esc(w.coins)} coins = ${fmt2(w.coins/20)}</b><p class="muted">${w.cumulative>=10000?'Check-in unlocked':'Check-in unlocks at ₦10,000'} · cumulative ${fmt(w.cumulative)} / ₦10,000${esc(streak)}<br>Redeem at 1,000 coins = ₦50 (${Math.min(w.coins,1000)}/1,000)</p><progress max="10000" value="${Math.min(w.cumulative,10000)}" style="width:100%"></progress>`}
 $('#eye').onclick=()=>{showBal=!showBal;renderWallet()};
 $('#topup').onclick=()=>{const amt=+($('#topupAmt')?$('#topupAmt').value:1000);
  modal(`Fund wallet with ${fmt(amt)}${Api.mode==='live'?' (test mode — no real money)':' (demo)'}?`,async()=>{
@@ -33,18 +39,25 @@ $('#topup').onclick=()=>{const amt=+($('#topupAmt')?$('#topupAmt').value:1000);
   try{await Api.topup(amt);renderWallet();modal(fmt(amt)+' added to wallet.')}
   catch(e){modal(e.message||'Top-up failed. Check wallet before retrying.')}finally{btn.disabled=false}})};
 function renderNets(){$('#nets').innerHTML=['MTN','Airtel','T2','Glo'].map(n=>`<button data-n="${n}" class="${n===net?'on':''}">${esc(n)}${n==='Glo'?'<br><small>no cashback</small>':''}</button>`).join('');
- $$('#nets button').forEach(b=>b.onclick=()=>{net=b.dataset.n;renderNets();renderPlans();updatePorted()})}
+ $$('#nets button').forEach(b=>b.onclick=()=>{net=b.dataset.n;buyMsg('');renderNets();renderPlans();updatePorted()})}
 function renderPlans(){const ps=Api.plans(net,kind);plan=ps.find(p=>plan&&p.id===plan.id)||ps[0]||null;
  if(!ps.length){$('#plans').innerHTML='<p class="muted">No plans loaded for '+esc(net)+' yet. Check connection and reopen.</p>';$('#cashback').textContent='';return}
  $('#plans').innerHTML=ps.map((p,i)=>`<button class="plan ${plan&&p.id===plan.id?'on':''}" data-i="${i}"><b>${esc(p.label)}</b><span>${esc(p.sub)}</span><br>${fmt(p.price)}</button>`).join('');
  $$('.plan').forEach(b=>b.onclick=()=>{plan=ps[+b.dataset.i];$$('.plan').forEach(x=>x.classList.toggle('on',x===b));cash();buyMsg('Selected '+plan.label+' '+net+' — '+fmt(plan.price))});cash()}
-function cash(){if(!plan)return;const r=net==='Glo'?0:pay==='wallet'?.01:.005;$('#cashback').textContent=net==='Glo'?'Glo: no cashback':`Cashback ${fmt(Math.round(plan.price*r))} (${pay==='wallet'?'1% wallet':'0.5% card/transfer'}) on delivery`}
-$$('#kind button').forEach(b=>b.onclick=()=>{kind=b.dataset.k;$$('#kind button').forEach(x=>x.classList.toggle('on',x===b));renderPlans()});
-$$('#pay button').forEach(b=>b.onclick=()=>{pay=b.dataset.p;$$('#pay button').forEach(x=>x.classList.toggle('on',x===b));cash()});
+function cash(){const pw=$('#payWallet'),pc=$('#payCard');
+ if(pw)pw.textContent=net==='Glo'?'Wallet · no cashback':'Wallet · 1% back';
+ if(pc)pc.textContent=net==='Glo'?'Card/Transfer · no cashback':'Card/Transfer · 0.5% back';
+ if(!plan){$('#cashback').textContent='';return}
+ const r=net==='Glo'?0:pay==='wallet'?.01:.005;
+ $('#cashback').textContent=net==='Glo'?'Glo: no cashback on wallet or card':`Cashback ${fmt2(plan.price*r)} (${pay==='wallet'?'1% wallet':'0.5% card/transfer'}) on delivery · balance code ${BALCODE[net]||''}`}
+$$('#kind button').forEach(b=>b.onclick=()=>{kind=b.dataset.k;buyMsg('');$$('#kind button').forEach(x=>x.classList.toggle('on',x===b));renderPlans()});
+$$('#pay button').forEach(b=>b.onclick=()=>{pay=b.dataset.p;buyMsg('');$$('#pay button').forEach(x=>x.classList.toggle('on',x===b));cash()});
 const PREFIX={};[['MTN','0703 0706 0803 0806 0810 0813 0814 0816 0903 0906 0913 0916'],['Airtel','0701 0708 0802 0808 0812 0901 0902 0904 0907 0912'],['Glo','0705 0805 0807 0811 0815 0905 0915'],['T2','0809 0817 0818 0908 0909']].forEach(([n,ps])=>ps.split(' ').forEach(p=>PREFIX[p]=n));
-function updatePorted(){const v=$('#phone').value.replace(/\D/g,'');const local=v.startsWith('234')?'0'+v.slice(3):v;const d=PREFIX[local.slice(0,4)];
+function updatePorted(){const v=$('#phone').value.replace(/\D/g,'');
+ if(!v){$('#ported').textContent='';return}
+ const local=v.startsWith('234')?'0'+v.slice(3):v;const d=PREFIX[local.slice(0,4)];
  $('#ported').textContent=d&&d!==net?`This number looks like ${d}. Ported? You can still buy ${net} — we warn, never block.`:d?`Detected: ${d}`:''}
-$('#phone').oninput=updatePorted;
+$('#phone').oninput=()=>{buyMsg('');updatePorted()};
 function validPhone(v){const d=v.replace(/\D/g,'');return /^0[789][01]\d{8}$/.test(d)||/^234[789][01]\d{8}$/.test(d)}
 $('#buy').onclick=async()=>{try{
  const phone=$('#phone').value.trim();
@@ -65,15 +78,19 @@ function renderOrders(){const empty='<p class="muted">No orders yet. Your purcha
  $('#orders').innerHTML=Api.orders().length?Api.orders().map(orderRow).join(''):empty;
  $('#recent').innerHTML=Api.orders().length?Api.orders().slice(0,3).map(orderRow).join(''):empty;
  $$('[data-ref]').forEach(b=>b.onclick=()=>{showReceipt(Api.orders().find(o=>o.ref===b.dataset.ref));$$('#nav button')[1].click()})}
-const BALCODE={MTN:'*323*4#',Airtel:'*323#',T2:'*228#',Glo:'*323#'};
 function showReceipt(o){if(!o)return;const final=o.status==='delivered'?'Delivered':o.status==='refunded'?'Refunded':o.status==='refund_initiated'?'Refund initiated':o.status==='failed'?'Failed':'In progress';
  const steps=[['Paid',!['created','awaiting_payment'].includes(o.status)],['Processing',['processing','delivered','refund_initiated','refunded'].includes(o.status)],[final,['delivered','refunded','refund_initiated','failed'].includes(o.status)]];
  $('#receipt').innerHTML=`<div class="receipt"><img src="assets/logo.svg" alt="OmooData"><h3 style="text-align:center">OmooData</h3><p style="text-align:center">Data sharp-sharp, refund sharp-sharp.</p>
  <div class="tracker">${steps.map(([s,done])=>`<span class="${done?'done':''}"><i></i>${esc(s)}</span>`).join('')}</div>
- <p>Ref: ${esc(o.ref)}<br>${esc(o.network)} · ${esc(o.plan)}<br>To: ${esc(o.phone)}<br>Amount: ${fmt(o.amount)}<br>Cashback: ${fmt(o.cashback)}<br>Balance code: ${esc(BALCODE[o.network]||'*323#')}</p>
+ <p>Ref: ${esc(o.ref)}<br>${esc(o.network)} · ${esc(o.plan)}<br>To: ${esc(o.phone)}<br>Amount: ${fmt(o.amount)}<br>Cashback: ${fmt2(o.cashback)}<br>Balance code: ${esc(BALCODE[o.network]||'*323#')}</p>
  <span class="stamp">${esc(final.toUpperCase())}</span><button class="primary" id="printReceipt">Share receipt</button></div>`;
- const pr=$('#printReceipt');if(pr)pr.onclick=async()=>{const text=`OmooData ${o.ref}: ${o.network} ${o.plan} to ${o.phone}, ${fmt(o.amount)}, ${final}`;
-  try{if(navigator.share)await navigator.share({title:'OmooData receipt',text});else{await navigator.clipboard.writeText(text);modal('Receipt copied.')}}catch(e){}}}
+ const pr=$('#printReceipt');if(pr)pr.onclick=async()=>{const text=`OmooData ${o.ref}: ${o.network} ${o.plan} to ${o.phone}, ${fmt(o.amount)}, cashback ${fmt2(o.cashback)}, ${final}. Balance code ${BALCODE[o.network]||''}`;
+  pr.disabled=true;pr.textContent='Sharing…';
+  const download=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/plain'}));a.download='omoodata-'+o.ref+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);modal('Receipt downloaded.')};
+  try{if(navigator.share){await Promise.race([navigator.share({title:'OmooData receipt',text}),new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),8000))])}
+   else download()}
+  catch(e){if(e&&e.name!=='AbortError')download()}
+  finally{pr.disabled=false;pr.textContent='Share receipt'}}}
 function renderFam(){$('#famMembers').innerHTML=fam.map((m,i)=>`<div class="fam"><label>Name<input data-f="${i}" data-k="name" value="${esc(m.name)}"></label><label>Phone<input data-f="${i}" data-k="phone" value="${esc(m.phone||'')}"></label>
  <label>Network<select data-f="${i}" data-k="network">${['MTN','Airtel','T2','Glo'].map(n=>`<option ${n===m.network?'selected':''}>${n}</option>`).join('')}</select></label>
  <label>%<input type="number" min="1" max="100" data-f="${i}" data-k="pct" value="${esc(m.pct)}"></label><button class="link" data-rm="${i}" aria-label="Remove member">Remove</button></div>`).join('');
@@ -93,8 +110,8 @@ $('#famQuote').onclick=async()=>{const totalPct=fam.reduce((a,m)=>a+m.pct,0);
  const btn=$('#famQuote');btn.disabled=true;
  let q;try{q=await Api.familyQuote(totalGb,fam)}catch(e){btn.disabled=false;return modal(e.message)}btn.disabled=false;
  const sum=q.reduce((a,m)=>a+m.price,0);
- $('#famOut').innerHTML=q.map(m=>`<div class="row"><span><b>${esc(m.name)}</b> · ${esc(m.network)}<br><small>${esc(m.pct)}% ≈ ${esc(m.gb)}GB → ${esc(m.plan)}</small></span><span>${fmt(m.price)}<br><small>cashback ${fmt(m.cashback)}</small></span></div>`).join('')
- +`<p><b>Total ${fmt(sum)}</b> from wallet · cashback ${fmt(q.reduce((a,m)=>a+m.cashback,0))} (Glo excluded).</p><button class="primary" id="famGift">Gift all — ${fmt(sum)}</button>`};
+ $('#famOut').innerHTML=q.map(m=>`<div class="row"><span><b>${esc(m.name)}</b> · ${esc(m.network)}<br><small>${esc(m.pct)}% of ${esc(totalGb)}GB = ${esc(m.targetGb||m.gb)}GB target → gets ${esc(m.deliveredGb||m.gb)}GB (${esc(m.plan)})</small></span><span>${fmt(m.price)}<br><small>cashback ${fmt2(m.cashback)}</small></span></div>`).join('')
+ +`<p><b>Total ${fmt(sum)}</b> from wallet · delivered ${esc(q[0]&&q[0].totalDeliveredGb||'')}GB · cashback ${fmt2(q.reduce((a,m)=>a+m.cashback,0))} (Glo excluded). Closest official plans, so delivered may differ from target.</p><button class="primary" id="famGift">Gift all — ${fmt(sum)}</button>`};
 document.addEventListener('click',async e=>{if(e.target.id==='famGift'&&!e.target.disabled){e.target.disabled=true;
  try{const g=await Api.familyGift();render();
   modal(!g?'Demo: family gifts sent (mock).':g.status==='partial'?'Some family gifts went through; check Orders. Leftover: '+fmt((g.leftover_credited_kobo||0)/100):'Family gifts sent. Leftover returned: '+fmt((g.leftover_credited_kobo||0)/100))}
@@ -103,11 +120,11 @@ $('#checkin').onclick=async e=>{e.target.disabled=true;try{modal('Checked in! Co
 $('#redeem').onclick=async e=>{e.target.disabled=true;try{await Api.redeem();renderWallet();modal('₦50 added to wallet.')}catch(e){modal(e.message)}};
 function markTheme(){$$('#themes button').forEach(b=>{const on=b.dataset.t===document.body.dataset.theme;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on))})}
 $$('#themes button').forEach(b=>b.onclick=()=>{document.body.dataset.theme=b.dataset.t;localStorage.theme=b.dataset.t;markTheme()});
-$('#lang').value=localStorage.lang||'English';$('#lang').onchange=e=>{localStorage.lang=e.target.value;modal(e.target.value+' saved. Full translation at launch.')};
+$('#lang').value=localStorage.lang||'English';$('#langNote').textContent=(localStorage.lang||'English')+' saved. Full translations at launch; UI stays English for now.';$('#lang').onchange=e=>{localStorage.lang=e.target.value;$('#langNote').textContent=e.target.value+' saved. Full translations at launch; UI stays English for now.'};
 $('#supportBtn').onclick=()=>$('#support').hidden=!$('#support').hidden;
 const sc=$('#supportClose');if(sc)sc.onclick=()=>$('#support').hidden=true;
 const ss=$('#settingsSupport');if(ss)ss.onclick=()=>$('#support').hidden=false;
-$('#supportForm').onsubmit=async e=>{e.preventDefault();const v=$('#supportIn').value.trim();if(!v)return;
+$('#supportForm').onsubmit=async e=>{e.preventDefault();const v=$('#supportIn').value.trim();if(!v){$('#supportLog').innerHTML+='<p class="muted">Write a message first, then tap Send.</p>';$('#supportIn').focus();return}
  const btn=e.target.querySelector('button');btn.disabled=true;
  try{await Api.support(v);$('#supportLog').innerHTML+=`<p><b>You:</b> ${esc(v)}</p><p class="muted">OmooData: Thanks — human support 7am–10pm WAT. Tracker/refunds run 24/7.</p>`;$('#supportIn').value=''}
  catch(err){$('#supportLog').innerHTML+=`<p class="muted">Could not send: ${esc(err.message||'try again')}</p>`}

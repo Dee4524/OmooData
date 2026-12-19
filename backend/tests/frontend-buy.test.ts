@@ -31,8 +31,8 @@ test("buy handler: no native confirm, visible errors, in-page confirmation", () 
 test("ported warning refreshes on network switch, not only phone input", () => {
   const app = pub("app.js");
   assert.match(app, /function updatePorted\(\)/);
-  assert.match(app, /net=b\.dataset\.n;renderNets\(\);renderPlans\(\);updatePorted\(\)/);
-  assert.match(app, /\$\('#phone'\)\.oninput=updatePorted/);
+  assert.match(app, /net=b\.dataset\.n;buyMsg\(''\);renderNets\(\);renderPlans\(\);updatePorted\(\)/);
+  assert.match(app, /\$\('#phone'\)\.oninput=\(\)=>\{buyMsg\(''\);updatePorted\(\)\}/);
   assert.match(app, /we warn, never block/);
 });
 
