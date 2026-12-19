@@ -46,6 +46,9 @@ export class CheckoutService {
     this.now = deps.now ?? (() => new Date());
   }
 
+  orderByIdempotency(userId: string, key: string): Order | null {
+    return this.deps.orders.findByIdempotency(userId, key);
+  }
   private serialized<T>(fn: () => Promise<T>): Promise<T> {
     const result = this.queue.then(fn, fn);
     this.queue = result.then(() => undefined, () => undefined);
@@ -221,11 +224,27 @@ export class CheckoutService {
       ],
     });
     await this.postGatewayFeeLocked(payment);
-    payment.effects_applied = true;
     if (order.status === "awaiting_payment" || order.status === "created") {
       orders.transition(order, "paid", "gateway_payment_confirmed", { reference: payment.reference });
-      await this.fulfilLocked(order);
     }
+    // effects_applied ONLY after fulfilment succeeds or reaches a
+    // sweepable/retryable state. If fulfil throws, a webhook/poll retry
+    // re-enters here (ledger posts above are idempotent) instead of
+    // being swallowed as a duplicate with the order stuck paid.
+    if (order.status === "paid") {
+      await this.fulfilLocked(order);
+    } else if (order.status === "delivered") {
+      await this.deliveredLocked(order, "provider_success_retry"); // idempotent cost/cashback
+    } else if (order.status === "processing" || order.status === "needs_review") {
+      if (order.ambiguous_since) await this.checkAmbiguousLocked(order);
+      else if (order.provider_attempts > 0) {
+        // Crashed mid-buy: outcome unknown, never re-buy.
+        order.ambiguous_since = this.now().toISOString();
+        orders.note(order, "provider_outcome_unknown_after_crash", {});
+        await this.checkAmbiguousLocked(order);
+      } else await this.fulfilLocked(order);
+    }
+    payment.effects_applied = true;
   }
 
   private async postGatewayFeeLocked(payment: Payment): Promise<void> {
@@ -262,14 +281,27 @@ export class CheckoutService {
     while (order.provider_attempts < maxAttempts) {
       order.provider_attempts += 1;
       const clientReference = `${order.id}:attempt:${order.provider_attempts}`;
-      const result = await provider.buy({
-        client_reference: clientReference,
-        plan_id: order.plan_id,
-        provider_product_code: plan?.provider_product_code ?? "",
-        network: order.network,
-        recipient_phone: order.recipient_phone,
-        provider_cost_kobo: order.provider_cost_kobo,
-      });
+      let result;
+      try {
+        result = await provider.buy({
+          client_reference: clientReference,
+          plan_id: order.plan_id,
+          provider_product_code: plan?.provider_product_code ?? "",
+          network: order.network,
+          recipient_phone: order.recipient_phone,
+          provider_cost_kobo: order.provider_cost_kobo,
+        });
+      } catch (err) {
+        // A thrown buy is AMBIGUOUS (it may have landed): never retry
+        // the buy, mark sweepable and check status instead.
+        if (!order.ambiguous_since) order.ambiguous_since = this.now().toISOString();
+        orders.note(order, "provider_buy_error_ambiguous", {
+          attempt: order.provider_attempts,
+          error: err instanceof Error ? err.message : "unknown",
+        });
+        await this.checkAmbiguousLocked(order);
+        return order;
+      }
       if (result.provider_reference) order.provider_reference = result.provider_reference;
 
       if (result.outcome === "success") {
@@ -293,7 +325,16 @@ export class CheckoutService {
         await this.deps.refunds.refundOrder(order, "insufficient_provider_float");
         return order;
       }
-      const status = await provider.status(clientReference);
+      let status;
+      try {
+        status = await provider.status(clientReference);
+      } catch (err) {
+        if (!order.ambiguous_since) order.ambiguous_since = this.now().toISOString();
+        orders.note(order, "provider_status_error_ambiguous", {
+          error: err instanceof Error ? err.message : "unknown",
+        });
+        return order; // sweepable via ambiguous_since
+      }
       if (status.status === "delivered") {
         await this.deliveredLocked(order, "provider_status_delivered_after_clear_failure");
         return order;
@@ -320,7 +361,15 @@ export class CheckoutService {
     if (order.status !== "processing" && order.status !== "needs_review") return order;
     if (!order.ambiguous_since) return order;
     const clientReference = `${order.id}:attempt:${order.provider_attempts}`;
-    const status = await this.deps.provider.status(clientReference);
+    let status;
+    try {
+      status = await this.deps.provider.status(clientReference);
+    } catch (err) {
+      this.deps.orders.note(order, "provider_status_error", {
+        error: err instanceof Error ? err.message : "unknown",
+      });
+      return order; // stays ambiguous/needs_review; sweep retries
+    }
     this.deps.orders.note(order, "provider_status_check", { status: status.status });
     if (status.status === "delivered") {
       if (order.status === "needs_review") {
@@ -364,32 +413,38 @@ export class CheckoutService {
    * unconfirmable past the window (default 15 min), flag needs_review +
    * auto-refund and initiate the refund to source.
    */
-  async sweep(): Promise<{ checked: number; refunded: number }> {
+  async sweep(): Promise<{ checked: number; refunded: number; errors: number }> {
     return this.serialized(async () => {
       const windowMs = (this.deps.refundInitiateAfterMinutes ?? 15) * 60_000;
       let checked = 0;
       let refunded = 0;
-      for (const order of this.deps.orders.orders.values()) {
+      let errors = 0;
+      for (const order of [...this.deps.orders.orders.values()]) {
         if (!order.ambiguous_since) continue;
         if (order.status !== "processing" && order.status !== "needs_review") continue;
         checked += 1;
-        await this.checkAmbiguousLocked(order);
-        if (!order.ambiguous_since) continue; // resolved by status check
-        const ageMs = this.now().getTime() - new Date(order.ambiguous_since).getTime();
-        if (ageMs >= windowMs) {
-          order.auto_refund_flag = true;
-          if (order.status === "processing") {
-            this.deps.orders.transition(order, "needs_review", "provider_unconfirmable_timeout", {
-              ambiguous_since: order.ambiguous_since,
-            });
+        try {
+          await this.checkAmbiguousLocked(order);
+          if (!order.ambiguous_since) continue; // resolved by status check
+          const ageMs = this.now().getTime() - new Date(order.ambiguous_since).getTime();
+          if (ageMs >= windowMs) {
+            order.auto_refund_flag = true;
+            if (order.status === "processing") {
+              this.deps.orders.transition(order, "needs_review", "provider_unconfirmable_timeout", {
+                ambiguous_since: order.ambiguous_since,
+              });
+            }
+            await this.deps.refunds.refundOrder(order, "provider_unconfirmable_timeout");
+            refunded += 1;
           }
-          await this.deps.refunds.refundOrder(order, "provider_unconfirmable_timeout");
-          refunded += 1;
+        } catch {
+          errors += 1; // one bad order never blocks the sweep
         }
       }
-      // Crash recovery for any refund left mid-flight.
-      await this.deps.refunds.resumePending();
-      return { checked, refunded };
+      // Crash recovery for any refund left mid-flight (per-refund guard
+      // inside resumePending; this catch is belt-and-braces).
+      try { await this.deps.refunds.resumePending(); } catch { errors += 1; }
+      return { checked, refunded, errors };
     });
   }
 

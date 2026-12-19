@@ -100,8 +100,9 @@ export class Catalogue {
         && (!kind || p.kind === kind.toLowerCase()))
       .map((p) => {
         const price = this.currentPrice(p.id);
+        const { provider_product_code: _ppc, ...plan } = p;
         return {
-          ...p,
+          ...plan,
           price_kobo: price?.price_kobo ?? null,
           price_per_gb_kobo: price && p.size_mb > 0 ? Math.round((price.price_kobo * 1024) / p.size_mb) : null,
           cashback_note_key: p.network === "GLO" ? "catalogue.glo_no_cashback" : null,
@@ -137,5 +138,15 @@ export class Catalogue {
       detected_network: detected, warning_key: warningKey,
       payment_method: method, ...margin,
     };
+  }
+  /** Customer-safe quote: internal margin fields stripped. Internal
+   *  callers (orders/checkout) keep using quote() for cost snapshots. */
+  publicQuote(input: { plan_id?: string; recipient_phone?: string; payment_method?: string; override_reason?: string }): object {
+    const q = this.quote(input) as Record<string, unknown>;
+    const {
+      provider_cost_kobo: _pc, gateway_fee_kobo: _gf, net_kobo: _net,
+      status: _status, ...rest
+    } = q;
+    return rest;
   }
 }

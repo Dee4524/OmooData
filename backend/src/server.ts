@@ -21,6 +21,36 @@ const app = createApp(config, undefined, {
   initialState,
 });
 const { server } = app;
+
+// Scheduler: sweep ambiguous orders/refunds, run due family schedules,
+// expire coins, evaluate alerts. Each job is isolated (one failure
+// never blocks the rest), runs never overlap, timer is unref'd so it
+// cannot keep the process alive. Disable with DISABLE_SCHEDULER=1 or
+// SCHEDULER_ENABLED=false; interval via SCHEDULER_INTERVAL_MS.
+let schedulerTimer: ReturnType<typeof setInterval> | null = null;
+let schedulerRunning = false;
+async function runSchedulerOnce(): Promise<void> {
+  if (schedulerRunning) return;
+  schedulerRunning = true;
+  try {
+    const jobs: Array<[string, () => Promise<unknown>]> = [
+      ["checkout.sweep", () => app.checkout.sweep()],
+      ["family.runDueSchedules", () => app.family.runDueSchedules()],
+      ["rewards.expireLots", () => app.rewards.expireLots()],
+      ["admin.evaluateAlerts", () => app.admin.evaluateAlerts()],
+    ];
+    for (const [name, job] of jobs) {
+      try { await job(); } catch (err) { console.error(`scheduler ${name} failed`, err); }
+    }
+    await app.persistence?.save().catch((err) => console.error("scheduler persistence save failed", err));
+  } finally {
+    schedulerRunning = false;
+  }
+}
+if (config.schedulerEnabled) {
+  schedulerTimer = setInterval(() => { void runSchedulerOnce(); }, config.schedulerIntervalMs);
+  schedulerTimer.unref();
+}
 server.listen(config.port, config.host, () => {
   console.log(`omoodata-backend listening on http://${config.host}:${config.port} (${config.nodeEnv})`);
   console.log(`database: ${db ? "postgres (state repository, hydrated " + (initialState ? `v${initialState.version}` : "fresh") + ")" : "in-memory (no DATABASE_URL)"}`);
@@ -28,6 +58,7 @@ server.listen(config.port, config.host, () => {
 });
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, async () => {
+    if (schedulerTimer) clearInterval(schedulerTimer);
     server.close();
     await app.persistence?.flush().catch(() => {});
     await db?.close().catch(() => {});

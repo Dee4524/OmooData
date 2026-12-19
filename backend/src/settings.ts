@@ -43,6 +43,17 @@ export class Settings {
   all(): Record<string, unknown> {
     return Object.fromEntries(this.values);
   }
+  /** Customer-safe subset: no margin/fraud/admin/alert internals. */
+  customerSafe(): Record<string, unknown> {
+    const keys = [
+      "refund.check_minutes", "refund.initiate_after_minutes",
+      "support.hours_wat", "checkin.unlock_cumulative_kobo",
+      "coins.per_naira", "coins.redeem_min", "rewards.daily_coins",
+      "rewards.streak_7_bonus_coins", "rewards.streak_30_bonus_coins",
+      "rewards.expiry_days", "checkin.timezone",
+    ];
+    return Object.fromEntries(keys.filter((k) => this.values.has(k)).map((k) => [k, this.values.get(k)]));
+  }
   set(key: string, value: unknown): void {
     this.values.set(key, value);
   }

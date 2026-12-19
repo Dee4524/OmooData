@@ -92,15 +92,28 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   if (!raw) return {};
   try {
     const parsed = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) throw new Error("not object");
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new Error("not object");
+    }
     return parsed as Record<string, unknown>;
   } catch {
     throw badRequest("JSON_INVALID");
   }
 }
-function sendRaw(res: ServerResponse, status: number, body: object, requestId: string): void {
-  res.writeHead(status, { "content-type": "application/json", "x-request-id": requestId, ...CORS, ...SECURITY_HEADERS });
+function sendRaw(
+  res: ServerResponse, status: number, body: object, requestId: string,
+  cors: Record<string, string> = {},
+): void {
+  const retry = (body as { error?: { retry_after_seconds?: number } }).error?.retry_after_seconds;
+  res.writeHead(status, {
+    "content-type": "application/json", "x-request-id": requestId, ...cors, ...SECURITY_HEADERS,
+    ...(retry ? { "retry-after": String(retry) } : {}),
+  });
   res.end(JSON.stringify(body));
+}
+/** Malformed percent-encoding is a 400, never a 500 URIError. */
+function safeDecode(value: string): string {
+  try { return decodeURIComponent(value); } catch { throw badRequest("PATH_INVALID"); }
 }
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 const num = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined);
@@ -136,17 +149,35 @@ async function serveStatic(path: string, res: ServerResponse): Promise<boolean> 
   }
   return false;
 }
-const CORS = {
-  "access-control-allow-origin": process.env.CORS_ORIGIN ?? "*",
-  "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
-  "access-control-allow-headers": "content-type,authorization,idempotency-key,x-device-id",
-};
+// CORS from config: explicit CORS_ORIGIN wins, "*" only dev/test,
+// production default is same-origin (no ACAO header). Built per-app
+// in createApp below.
 
 export function createApp(config: Config, deliverOtp?: OtpDelivery, options: AppOptions = {}): App {
   const now = options.now ?? (() => new Date());
   const audit = new AuditLog();
   const settings = new Settings();
-  const auth = new AuthService(config, audit, deliverOtp);
+  const corsHeaders: Record<string, string> = {
+    ...(config.corsOrigin ? { "access-control-allow-origin": config.corsOrigin } : {}),
+    "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
+    "access-control-allow-headers": "content-type,authorization,idempotency-key,x-device-id",
+  };
+  // OTP delivery via webhook when configured and no explicit callback
+  // (tests inject a capture callback). Fire-and-forget, never logs OTP.
+  const otpDelivery: OtpDelivery | undefined = deliverOtp ?? (config.otpWebhookUrl
+    ? (user, otp) => {
+        void fetch(config.otpWebhookUrl as string, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            user_id: user.id, email: user.email, phone: user.phone,
+            otp, purpose: "password_recovery",
+          }),
+          signal: AbortSignal.timeout(5_000),
+        }).catch(() => { /* delivery failure must not break recovery */ });
+      }
+    : undefined);
+  const auth = new AuthService(config, audit, otpDelivery);
   const catalogue = new Catalogue();
   const ledger = new Ledger(now);
   const orders = new OrderService(catalogue, now);
@@ -160,6 +191,7 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
   const fraud = new FraudService({
     orders, now, audit, config: options.fraudConfig,
     getAccountCreatedAt: (userId) => auth.users.get(userId)?.created_at ?? null,
+    userExists: (userId) => auth.users.has(userId),
   });
   const rewards = new RewardsService({
     ledger, orders, now, audit, config: options.rewardsConfig,
@@ -179,7 +211,8 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
 
   const notifications = new NotificationOutbox(now);
   const beneficiaries = new BeneficiaryService(orders, now);
-  const support = new SupportService(now, notifications);
+  const support = new SupportService(now, notifications,
+    (orderId, userId) => orders.orders.get(orderId)?.user_id === userId);
   const family = new FamilyService({ catalogue, ledger, checkout, now, notifications, audit });
   const rateLimiter = new RateLimiter(options.rateLimitConfig, now);
   const persistedServices = {
@@ -208,20 +241,23 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
         try { await persistence.save(); }
         catch (e) {
           if (status < 400) {
-            return sendRaw(r, 500, errorBody(new ApiError(500, "PERSISTENCE_FAILED", "error.validation"), rid), rid);
+            return sendRaw(r, 500, errorBody(new ApiError(500, "PERSISTENCE_FAILED", "error.validation"), rid), rid, corsHeaders);
           }
           console.error("persistence save failed on error response", e);
         }
       }
-      return sendRaw(r, status, body, rid);
+      return sendRaw(r, status, body, rid, corsHeaders);
     };
     try {
-      if (method === "OPTIONS") { res.writeHead(204, CORS); return res.end(); }
+      if (method === "OPTIONS") { res.writeHead(204, corsHeaders); return res.end(); }
       if ((method === "GET" || method === "HEAD") && !path.startsWith("/v1") && path !== "/health") {
         if (await serveStatic(path, res)) return;
       }
       const isAuthRoute = path.startsWith("/v1/auth/");
-      rateLimiter.check(req.socket.remoteAddress ?? "unknown", isAuthRoute);
+      const forwarded = req.headers["x-forwarded-for"];
+      const clientIp = (Array.isArray(forwarded) ? forwarded[0] : forwarded)
+        ?.split(",")[0]?.trim() || req.socket.remoteAddress || "unknown";
+      rateLimiter.check(clientIp, isAuthRoute);
       // Public: health + auth entry points + signed payment webhook.
       // Everything else is behind the login wall.
       if ((method === "GET" || method === "HEAD") && (path === "/health" || path === "/v1/health")) {
@@ -289,10 +325,10 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
         const b = await readJson(req);
         // override_reason is admin-only; customers cannot override margin block.
         const override = user.role === "admin" || user.role === "owner" ? str(b.override_reason) : undefined;
-        return send(res, 200, { quote: catalogue.quote({ plan_id: str(b.plan_id), recipient_phone: str(b.recipient_phone), payment_method: str(b.payment_method), override_reason: override }) }, requestId);
+        return send(res, 200, { quote: catalogue.publicQuote({ plan_id: str(b.plan_id), recipient_phone: str(b.recipient_phone), payment_method: str(b.payment_method), override_reason: override }) }, requestId);
       }
       if (method === "GET" && path === "/v1/settings") {
-        return send(res, 200, { settings: settings.all() }, requestId);
+        return send(res, 200, { settings: settings.customerSafe() }, requestId);
       }
 
       // ---- Wallet (piece 8) ----
@@ -345,7 +381,13 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
       }
       const orderMatch = path.match(/^\/v1\/orders\/([^/]+)(\/payment\/initialise|\/refund)?$/);
       if (orderMatch) {
-        const order = orders.getForUser(user.id, decodeURIComponent(orderMatch[1]));
+        // Staff may load any order by id (refund/support); customers
+        // only their own (404, no existence leak). Payment initialise
+        // stays owner-only below.
+        const orderId = safeDecode(orderMatch[1]);
+        const order = isStaff && orderMatch[2] !== "/payment/initialise"
+          ? orders.get(orderId)
+          : orders.getForUser(user.id, orderId);
         const sub = orderMatch[2];
         if (method === "GET" && !sub) {
           const refund = refunds.forOrder(order.id);
@@ -370,8 +412,20 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
           // Customers can trigger refund only for failed/stuck orders;
           // delivered-order refunds are staff-only.
           const existing = refunds.forOrder(order.id);
-          if (!isStaff && !existing && order.status !== "failed" && order.status !== "needs_review") {
-            throw new ApiError(403, "REFUND_NOT_ALLOWED", "error.invalid_transition");
+          if (!isStaff && !existing) {
+            // Customers: failed orders anytime; needs_review only once
+            // the auto-refund window/flag says it is truly stuck (an
+            // ambiguous buy minutes old may still deliver — refunding
+            // then would double-pay). Delivered stays staff-only.
+            const windowMs = config.refundInitiateAfterMinutes * 60_000;
+            const stuck = order.auto_refund_flag
+              || (order.ambiguous_since !== null
+                && now().getTime() - new Date(order.ambiguous_since).getTime() >= windowMs);
+            const allowed = order.status === "failed"
+              || (order.status === "needs_review" && stuck);
+            if (!allowed) {
+              throw new ApiError(403, "REFUND_NOT_ALLOWED", "error.invalid_transition");
+            }
           }
           const refund = await checkout.refund(order, str(b.reason) ?? "customer_request");
           audit.log(user.id, "order.refund", { order_id: order.id, refund_id: refund.id, status: refund.status });
@@ -382,7 +436,7 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
       // ---- Payments polling fallback + mock simulation (piece 6) ----
       const paymentMatch = path.match(/^\/v1\/payments\/([^/]+)\/(poll|mock\/simulate-success)$/);
       if (method === "POST" && paymentMatch) {
-        const reference = decodeURIComponent(paymentMatch[1]);
+        const reference = safeDecode(paymentMatch[1]);
         const payment = payments.getByReference(reference);
         if (payment.user_id !== user.id && !isStaff) throw notFound();
         await readJson(req);
@@ -460,7 +514,7 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
       if (method === "GET" && reconMatch) {
         requireAdmin();
         return send(res, 200, {
-          reconciliation: publicReconciliation(admin.getReconciliation(decodeURIComponent(reconMatch[1]))),
+          reconciliation: publicReconciliation(admin.getReconciliation(safeDecode(reconMatch[1]))),
         }, requestId);
       }
       if (method === "GET" && path === "/v1/admin/alerts") {
@@ -505,7 +559,7 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
         requireAdmin();
         const b = await readJson(req);
         const decided = fraud.decideCase(
-          decodeURIComponent(reviewMatch[1]),
+          safeDecode(reviewMatch[1]),
           reviewMatch[2] as "approve" | "reject" | "hold",
           user.id, str(b.reason) ?? "",
         );
@@ -542,7 +596,7 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
       if (method === "POST" && holdMatch) {
         requireAdmin();
         const b = await readJson(req);
-        const hold = fraud.releaseHold(decodeURIComponent(holdMatch[1]), user.id, str(b.reason) ?? "");
+        const hold = fraud.releaseHold(safeDecode(holdMatch[1]), user.id, str(b.reason) ?? "");
         return send(res, 200, { hold: publicHold(hold) }, requestId);
       }
       if (method === "GET" && path === "/v1/admin/fraud/chargebacks") {
@@ -585,11 +639,11 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
       const benMatch = path.match(/^\/v1\/beneficiaries\/([^/]+)$/);
       if (benMatch && method === "PATCH") {
         const b = await readJson(req);
-        const updated = beneficiaries.update(user.id, decodeURIComponent(benMatch[1]), { label: str(b.label), network: str(b.network) });
+        const updated = beneficiaries.update(user.id, safeDecode(benMatch[1]), { label: str(b.label), network: str(b.network) });
         return send(res, 200, { beneficiary: publicBeneficiary(updated) }, requestId);
       }
       if (benMatch && method === "DELETE") {
-        beneficiaries.remove(user.id, decodeURIComponent(benMatch[1]));
+        beneficiaries.remove(user.id, safeDecode(benMatch[1]));
         return send(res, 200, { ok: true }, requestId);
       }
 
@@ -604,7 +658,7 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
       }
       const circleMatch = path.match(/^\/v1\/family\/circles\/([^/]+)(\/quote|\/gift|\/schedules)?$/);
       if (circleMatch) {
-        const circleId = decodeURIComponent(circleMatch[1]);
+        const circleId = safeDecode(circleMatch[1]);
         const sub = circleMatch[2];
         if (method === "GET" && !sub) {
           return send(res, 200, { circle: publicCircle(family.getCircle(user.id, circleId)) }, requestId);
@@ -646,7 +700,7 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
       if (method === "POST" && schedMatch) {
         await readJson(req);
         const status = schedMatch[2] === "pause" ? "paused" : schedMatch[2] === "resume" ? "active" : "cancelled";
-        const schedule = family.setScheduleStatus(user.id, decodeURIComponent(schedMatch[1]), status);
+        const schedule = family.setScheduleStatus(user.id, safeDecode(schedMatch[1]), status);
         return send(res, 200, { schedule: publicSchedule(schedule) }, requestId);
       }
       if (method === "POST" && path === "/v1/admin/family/schedules/run-due") {
@@ -673,7 +727,7 @@ export function createApp(config: Config, deliverOtp?: OtpDelivery, options: App
       }
       const ticketMatch = path.match(/^\/v1\/support\/tickets\/([^/]+)(\/reply|\/status)?$/);
       if (ticketMatch) {
-        const ticketId = decodeURIComponent(ticketMatch[1]);
+        const ticketId = safeDecode(ticketMatch[1]);
         if (method === "GET" && !ticketMatch[2]) {
           return send(res, 200, { ticket: publicTicket(support.getForUser(user.id, ticketId, isStaff)) }, requestId);
         }

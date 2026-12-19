@@ -41,7 +41,10 @@ export interface FamilyGift {
   quote: FamilyQuote; order_ids: string[];
   leftover_credited_kobo: number; status: "completed" | "partial";
   idempotency_key: string; created_at: string;
+  request_fingerprint?: string; // idempotency payload check
 }
+export const FAMILY_MAX_TOTAL_MB = 102_400; // 100 GB
+export const FAMILY_MAX_BUDGET_KOBO = 10_000_000; // ₦100,000
 export interface FamilySchedule {
   id: string; circle_id: string; owner_user_id: string;
   mode: "total_mb" | "budget_kobo"; total_mb: number | null; budget_kobo: number | null;
@@ -58,6 +61,13 @@ export class FamilyService {
   gifts = new Map<string, FamilyGift>();
   schedules = new Map<string, FamilySchedule>();
   private byIdempotency = new Map<string, FamilyGift>();
+  private intents = new Map<string, string>(); // idem key -> fingerprint, set before reserve
+  private queue: Promise<unknown> = Promise.resolve();
+  private serialized<T>(fn: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(fn, fn);
+    this.queue = result.then(() => undefined, () => undefined);
+    return result;
+  }
   private catalogue: Catalogue;
   private ledger: Ledger;
   private checkout: CheckoutService;
@@ -79,6 +89,7 @@ export class FamilyService {
     name?: string;
     members?: Array<{ name?: string; phone?: string; network?: string; percent?: number }>;
   }): FamilyCircle {
+    if (input.name !== undefined && typeof input.name !== "string") throw badRequest("NAME_INVALID");
     const name = (input.name ?? "Family").trim().slice(0, 60) || "Family";
     const members = this.validateMembers(input.members);
     const at = this.now().toISOString();
@@ -90,9 +101,14 @@ export class FamilyService {
     return circle;
   }
   private validateMembers(raw: Array<{ name?: string; phone?: string; network?: string; percent?: number }> | undefined): FamilyMember[] {
-    if (!raw || raw.length === 0) throw badRequest("MEMBERS_REQUIRED");
+    if (!Array.isArray(raw) || raw.length === 0) throw badRequest("MEMBERS_REQUIRED");
     if (raw.length > 20) throw badRequest("TOO_MANY_MEMBERS");
     const members: FamilyMember[] = raw.map((m) => {
+      if (!m || typeof m !== "object" || Array.isArray(m)) throw badRequest("MEMBER_INVALID");
+      if (m.name !== undefined && typeof m.name !== "string") throw badRequest("MEMBER_INVALID");
+      if (m.phone !== undefined && typeof m.phone !== "string") throw badRequest("PHONE_INVALID");
+      if (m.network !== undefined && typeof m.network !== "string") throw badRequest("NETWORK_INVALID");
+      if (m.percent !== undefined && typeof m.percent !== "number") throw badRequest("PERCENT_INVALID");
       const phone = m.phone ? normalizePhone(m.phone) : null;
       if (!phone) throw badRequest("PHONE_INVALID");
       const detected = detectNetwork(phone);
@@ -129,6 +145,7 @@ export class FamilyService {
     members?: Array<{ name?: string; phone?: string; network?: string; percent?: number }>;
   }): FamilyCircle {
     const circle = this.getCircle(ownerId, id);
+    if (input.name !== undefined && typeof input.name !== "string") throw badRequest("NAME_INVALID");
     if (input.name !== undefined) circle.name = input.name.trim().slice(0, 60) || circle.name;
     if (input.members !== undefined) circle.members = this.validateMembers(input.members);
     circle.updated_at = this.now().toISOString();
@@ -224,10 +241,18 @@ export class FamilyService {
   }
 
   quote(circle: FamilyCircle, input: { total_mb?: number; budget_kobo?: number }): FamilyQuote {
-    const hasTotal = typeof input.total_mb === "number" && input.total_mb > 0;
-    const hasBudget = typeof input.budget_kobo === "number" && input.budget_kobo > 0;
+    if (!input || typeof input !== "object") throw badRequest("TOTAL_OR_BUDGET_REQUIRED");
+    const hasTotal = input.total_mb !== undefined && input.total_mb !== null;
+    const hasBudget = input.budget_kobo !== undefined && input.budget_kobo !== null;
     if (hasTotal === hasBudget) throw badRequest("TOTAL_OR_BUDGET_REQUIRED");
-    if (hasBudget && !Number.isInteger(input.budget_kobo)) throw badRequest("BUDGET_MUST_BE_KOBO");
+    if (hasTotal && (!Number.isInteger(input.total_mb)
+      || (input.total_mb as number) <= 0 || (input.total_mb as number) > FAMILY_MAX_TOTAL_MB)) {
+      throw badRequest("TOTAL_MB_OUT_OF_RANGE");
+    }
+    if (hasBudget && (!Number.isInteger(input.budget_kobo)
+      || (input.budget_kobo as number) <= 0 || (input.budget_kobo as number) > FAMILY_MAX_BUDGET_KOBO)) {
+      throw badRequest("BUDGET_OUT_OF_RANGE");
+    }
     const lines: FamilyQuoteLine[] = circle.members.map((member) => {
       const targetMb = hasTotal ? Math.round((input.total_mb as number) * member.percent) / 100 : null;
       const shareKobo = hasBudget ? Math.floor((input.budget_kobo as number) * member.percent) / 100 : null;
@@ -260,87 +285,128 @@ export class FamilyService {
   async execute(ownerId: string, circleId: string, input: {
     total_mb?: number; budget_kobo?: number; idempotency_key?: string; device_id?: string | null;
   }): Promise<{ gift: FamilyGift; replayed: boolean }> {
-    if (!input.idempotency_key || input.idempotency_key.length < 8) {
+    return this.serialized(() => this.executeLocked(ownerId, circleId, input));
+  }
+  private fingerprint(circleId: string, input: { total_mb?: number; budget_kobo?: number }): string {
+    return JSON.stringify({ circle_id: circleId, total_mb: input.total_mb ?? null, budget_kobo: input.budget_kobo ?? null });
+  }
+  private async executeLocked(ownerId: string, circleId: string, input: {
+    total_mb?: number; budget_kobo?: number; idempotency_key?: string; device_id?: string | null;
+  }): Promise<{ gift: FamilyGift; replayed: boolean }> {
+    if (!input.idempotency_key || typeof input.idempotency_key !== "string" || input.idempotency_key.length < 8) {
       throw badRequest("IDEMPOTENCY_KEY_REQUIRED");
     }
     const idemKey = `${ownerId}:${input.idempotency_key}`;
+    const fingerprint = this.fingerprint(circleId, input);
     const existing = this.byIdempotency.get(idemKey);
-    if (existing) return { gift: existing, replayed: true };
+    if (existing) {
+      const prior = existing.request_fingerprint
+        ?? this.fingerprint(existing.circle_id, {
+          total_mb: existing.quote.total_mb ?? undefined,
+          budget_kobo: existing.quote.budget_kobo ?? undefined,
+        });
+      if (prior !== fingerprint) {
+        throw new ApiError(409, "IDEMPOTENCY_CONFLICT", "error.idempotency_conflict");
+      }
+      return { gift: existing, replayed: true };
+    }
+    const priorIntent = this.intents.get(idemKey);
+    if (priorIntent && priorIntent !== fingerprint) {
+      throw new ApiError(409, "IDEMPOTENCY_CONFLICT", "error.idempotency_conflict");
+    }
     const circle = this.getCircle(ownerId, circleId);
     const quote = this.quote(circle, input);
     if (quote.total_cost_kobo <= 0) throw badRequest("NOTHING_TO_GIFT");
+    // Intent recorded BEFORE money moves; cleared only if the reserve
+    // itself fails (nothing moved, caller may retry/fix the payload).
+    this.intents.set(idemKey, fingerprint);
     const giftId = crypto.randomUUID();
     const reserveKobo = quote.mode === "budget_kobo" ? (quote.budget_kobo as number) : quote.total_cost_kobo;
-    // Reserve the full budget from wallet (protected balance: fails cleanly
-    // if insufficient, before any order exists).
-    await this.ledger.post({
-      idempotency_key: `family:${giftId}:reserve`,
-      reference_type: "family_gift", reference_id: giftId,
-      memo: "family gift budget reserved",
-      lines: [
-        { account_id: this.ledger.userWallet(ownerId).id, direction: "debit", amount_minor: reserveKobo },
-        { account_id: this.ledger.system("family_prepaid").id, direction: "credit", amount_minor: reserveKobo },
-      ],
-    });
+    try {
+      await this.ledger.post({
+        idempotency_key: `family:${giftId}:reserve`,
+        reference_type: "family_gift", reference_id: giftId,
+        memo: "family gift budget reserved",
+        lines: [
+          { account_id: this.ledger.userWallet(ownerId).id, direction: "debit", amount_minor: reserveKobo },
+          { account_id: this.ledger.system("family_prepaid").id, direction: "credit", amount_minor: reserveKobo },
+        ],
+      });
+    } catch (err) {
+      this.intents.delete(idemKey);
+      throw err;
+    }
     const orderIds: string[] = [];
-    let spentKobo = 0;
+    let releasedKobo = 0; // actually moved prepaid -> wallet for items
     let partial = false;
     for (const line of quote.lines) {
       for (const item of line.items) {
         for (let q = 0; q < item.quantity; q++) {
-          // Release this item's cost back to wallet, then the normal
-          // wallet checkout spends it (fraud, cashback, refunds all reuse).
-          await this.ledger.post({
-            idempotency_key: `family:${giftId}:release:${line.member_id}:${item.plan_id}:${q}`,
-            reference_type: "family_gift", reference_id: giftId,
-            memo: "family gift item released to wallet for checkout",
-            lines: [
-              { account_id: this.ledger.system("family_prepaid").id, direction: "debit", amount_minor: item.price_kobo / item.quantity },
-              { account_id: this.ledger.userWallet(ownerId).id, direction: "credit", amount_minor: item.price_kobo / item.quantity },
-            ],
-          });
+          const unitKobo = item.price_kobo / item.quantity;
+          const orderKey = `family:${giftId}:${line.member_id}:${item.plan_id}:${q}`;
           try {
+            await this.ledger.post({
+              idempotency_key: `family:${giftId}:release:${line.member_id}:${item.plan_id}:${q}`,
+              reference_type: "family_gift", reference_id: giftId,
+              memo: "family gift item released to wallet for checkout",
+              lines: [
+                { account_id: this.ledger.system("family_prepaid").id, direction: "debit", amount_minor: unitKobo },
+                { account_id: this.ledger.userWallet(ownerId).id, direction: "credit", amount_minor: unitKobo },
+              ],
+            });
+            releasedKobo += unitKobo;
             const result = await this.checkout.createOrder({
               user_id: ownerId, plan_id: item.plan_id, recipient_phone: line.phone,
               payment_method: "wallet",
-              idempotency_key: `family:${giftId}:${line.member_id}:${item.plan_id}:${q}`,
+              idempotency_key: orderKey,
               device_id: input.device_id ?? null,
             });
             orderIds.push(result.order.id);
-            spentKobo += item.price_kobo / item.quantity;
             if (result.order.status !== "delivered") partial = true;
           } catch {
             partial = true; // released amount stays in wallet; gift is partial
+            const orphan = this.checkout.orderByIdempotency?.(ownerId, orderKey);
+            if (orphan && !orderIds.includes(orphan.id)) orderIds.push(orphan.id);
           }
         }
       }
     }
-    // Leftover (budget - spent, incl. any failed item) credited back.
-    const leftover = reserveKobo - spentKobo;
+    // Leftover is the ACTUAL prepaid remaining for this gift (reserve
+    // minus what was released), never reserve-minus-spent: a failed
+    // checkout already left its released amount in the wallet, so
+    // crediting it again would overdraw prepaid and strand the rest.
+    const leftover = Math.max(0, reserveKobo - releasedKobo);
+    let leftoverCredited = 0;
     if (leftover > 0) {
-      await this.ledger.post({
-        idempotency_key: `family:${giftId}:leftover_credit`,
-        reference_type: "family_gift", reference_id: giftId,
-        memo: "family gift leftover credited back to wallet",
-        lines: [
-          { account_id: this.ledger.system("family_prepaid").id, direction: "debit", amount_minor: leftover },
-          { account_id: this.ledger.userWallet(ownerId).id, direction: "credit", amount_minor: leftover },
-        ],
-      });
+      try {
+        await this.ledger.post({
+          idempotency_key: `family:${giftId}:leftover_credit`,
+          reference_type: "family_gift", reference_id: giftId,
+          memo: "family gift leftover credited back to wallet",
+          lines: [
+            { account_id: this.ledger.system("family_prepaid").id, direction: "debit", amount_minor: leftover },
+            { account_id: this.ledger.userWallet(ownerId).id, direction: "credit", amount_minor: leftover },
+          ],
+        });
+        leftoverCredited = leftover;
+      } catch {
+        partial = true; // gift still recorded below; never throw/stranding silently
+      }
     }
     const gift: FamilyGift = {
       id: giftId, circle_id: circle.id, owner_user_id: ownerId, quote,
-      order_ids: orderIds, leftover_credited_kobo: leftover,
+      order_ids: orderIds, leftover_credited_kobo: leftoverCredited,
       status: partial ? "partial" : "completed",
       idempotency_key: input.idempotency_key, created_at: this.now().toISOString(),
+      request_fingerprint: fingerprint,
     };
     this.gifts.set(gift.id, gift);
     this.byIdempotency.set(idemKey, gift);
-    this.audit?.log(ownerId, "family.gift", { gift_id: gift.id, orders: orderIds.length, leftover });
+    this.audit?.log(ownerId, "family.gift", { gift_id: gift.id, orders: orderIds.length, leftover: leftoverCredited });
     this.notifications?.enqueue({
       user_id: ownerId, kind: "family_gift_delivered",
       message_key: "family.gift_done",
-      payload: { gift_id: gift.id, order_ids: orderIds, leftover_credited_kobo: leftover },
+      payload: { gift_id: gift.id, order_ids: orderIds, leftover_credited_kobo: leftoverCredited },
       dedupe_key: `family_gift:${gift.id}`,
     });
     return { gift, replayed: false };
@@ -395,13 +461,16 @@ export class FamilyService {
         s.last_gift_id = gift.id;
         s.next_run_at = this.advance(new Date(s.next_run_at), s.cadence).toISOString();
         ran += 1;
-      } catch (err) {
-        if (err instanceof ApiError) failed += 1; else throw err;
+      } catch {
+        failed += 1; // one bad schedule never blocks the rest
       }
     }
     return { ran, failed };
   }
 }
 export const publicCircle = (c: FamilyCircle): object => ({ ...c, members: [...c.members] });
-export const publicGift = (g: FamilyGift): object => ({ ...g });
+export const publicGift = (g: FamilyGift): object => {
+  const { idempotency_key: _k, request_fingerprint: _f, ...rest } = g;
+  return { ...rest };
+};
 export const publicSchedule = (s: FamilySchedule): object => ({ ...s });

@@ -29,7 +29,9 @@ export class NotificationOutbox {
   }): { notification: Notification; deduplicated: boolean } {
     if (!input.user_id) throw badRequest("USER_REQUIRED");
     const dedupe = input.dedupe_key ?? crypto.randomUUID();
-    const existing = this.byDedupe.get(dedupe);
+    // Per-user dedupe: the same key for another user is a different
+    // notification, never a leak/suppression across accounts.
+    const existing = this.byDedupe.get(`${input.user_id}:${dedupe}`);
     if (existing) return { notification: existing, deduplicated: true };
     const n: Notification = {
       id: crypto.randomUUID(), user_id: input.user_id,
@@ -38,7 +40,7 @@ export class NotificationOutbox {
       status: "queued_stub", delivery: "stub_no_send", sent_at: null,
       dedupe_key: dedupe, created_at: this.now().toISOString(),
     };
-    this.items.push(n); this.byDedupe.set(dedupe, n);
+    this.items.push(n); this.byDedupe.set(`${input.user_id}:${dedupe}`, n);
     return { notification: n, deduplicated: false };
   }
   listForUser(userId: string): Notification[] {
@@ -51,4 +53,7 @@ export class NotificationOutbox {
     return n;
   }
 }
-export const publicNotification = (n: Notification): object => ({ ...n });
+export const publicNotification = (n: Notification): object => {
+  const { dedupe_key: _dk, ...rest } = n;
+  return { ...rest };
+};

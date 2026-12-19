@@ -174,6 +174,7 @@ export class FraudService {
   private now: Now;
   private audit: AuditLog | null;
   private getAccountCreatedAt: (userId: string) => string | null;
+  private userExists: ((userId: string) => boolean) | null;
 
   constructor(deps: {
     orders: OrderService;
@@ -181,12 +182,14 @@ export class FraudService {
     audit?: AuditLog;
     config?: Partial<FraudConfig>;
     getAccountCreatedAt?: (userId: string) => string | null;
+    userExists?: (userId: string) => boolean;
   }) {
     this.orders = deps.orders;
     this.now = deps.now ?? (() => new Date());
     this.audit = deps.audit ?? null;
     this.config = { ...DEFAULT_FRAUD_CONFIG, ...(deps.config ?? {}) };
     this.getAccountCreatedAt = deps.getAccountCreatedAt ?? (() => null);
+    this.userExists = deps.userExists ?? null;
   }
 
   isNewAccount(userId: string, accountCreatedAt?: string | null): boolean {
@@ -198,6 +201,9 @@ export class FraudService {
 
   activeHold(userId: string): AccountHold | null {
     return this.holds.find((h) => h.user_id === userId && h.status === "active") ?? null;
+  }
+  activeHolds(userId: string): AccountHold[] {
+    return this.holds.filter((h) => h.user_id === userId && h.status === "active");
   }
   /** Freeze check used by rewards + checkout (wallet/rewards freeze). */
   isFrozen(userId: string): boolean {
@@ -458,8 +464,14 @@ export class FraudService {
     actor_user_id?: string | null;
     chargeback_id?: string | null;
   }): AccountHold {
-    const existing = this.activeHold(input.user_id);
-    if (existing) return existing; // one active freeze is enough
+    if (!input.user_id) throw badRequest("USER_REQUIRED");
+    if (this.userExists && !this.userExists(input.user_id)) throw badRequest("USER_NOT_FOUND");
+    // Kind separation: a manual/review hold never satisfies a chargeback
+    // hold (releasing one must not unfreeze/unresolve the other).
+    const existing = this.holds.find((h) =>
+      h.user_id === input.user_id && h.status === "active" && h.kind === input.kind
+      && (input.kind !== "chargeback" || h.chargeback_id === (input.chargeback_id ?? null)));
+    if (existing) return existing;
     const hold: AccountHold = {
       id: crypto.randomUUID(),
       user_id: input.user_id,
@@ -490,9 +502,11 @@ export class FraudService {
     hold.released_at = this.now().toISOString();
     hold.released_by = actorUserId;
     hold.release_reason = reason || null;
-    if (hold.chargeback_id) {
+    if (hold.kind === "chargeback" && hold.chargeback_id) {
       const cb = this.chargebacks.find((c) => c.id === hold.chargeback_id);
-      if (cb) cb.status = "resolved";
+      // Resolve only when no other active chargeback hold remains for it.
+      if (cb && !this.holds.some((h) => h.kind === "chargeback"
+        && h.chargeback_id === cb.id && h.status === "active")) cb.status = "resolved";
     }
     this.audit?.log(actorUserId, "fraud.hold_released", {
       hold_id: hold.id, user_id: hold.user_id, reason,
@@ -514,9 +528,27 @@ export class FraudService {
     actor_user_id?: string | null;
   }): Chargeback {
     if (!input.user_id) throw badRequest("USER_REQUIRED");
+    if (this.userExists && !this.userExists(input.user_id)) throw badRequest("USER_NOT_FOUND");
     if (!Number.isInteger(input.amount_kobo) || (input.amount_kobo as number) <= 0) {
       throw badRequest("AMOUNT_INVALID");
     }
+    if (input.order_id) {
+      const order = this.orders.orders.get(input.order_id);
+      if (!order) throw badRequest("ORDER_NOT_FOUND");
+      if (order.user_id !== input.user_id) throw badRequest("ORDER_USER_MISMATCH");
+    }
+    // Dedupe: same open chargeback (by payment ref, else order, else
+    // amount+reason) returns the existing record, no second hold.
+    const dupe = this.chargebacks.find((c) => c.status === "open"
+      && c.user_id === input.user_id
+      && (input.payment_reference
+        ? c.payment_reference === input.payment_reference
+        : input.order_id
+          ? c.order_id === input.order_id
+          : !c.order_id && !c.payment_reference
+            && c.amount_kobo === input.amount_kobo
+            && c.reason === (input.reason ?? "chargeback")));
+    if (dupe) return dupe;
     const chargeback: Chargeback = {
       id: crypto.randomUUID(),
       user_id: input.user_id,

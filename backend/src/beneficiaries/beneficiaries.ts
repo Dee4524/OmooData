@@ -77,6 +77,7 @@ export class BeneficiaryService {
   }
   /** Recent distinct recipients from the user's own orders, newest first. */
   recent(userId: string, limit = 10): object[] {
+    const safeLimit = Number.isFinite(limit) ? Math.min(Math.max(Math.floor(limit), 1), 50) : 10;
     const seen = new Map<string, object>();
     for (const o of this.orders.listForUser(userId)) {
       if (seen.has(o.recipient_phone)) continue;
@@ -88,7 +89,7 @@ export class BeneficiaryService {
         label: saved?.label ?? null, beneficiary_id: saved?.id ?? null,
         last_plan_id: o.plan_id, last_order_at: o.created_at,
       });
-      if (seen.size >= Math.min(Math.max(limit, 1), 50)) break;
+      if (seen.size >= safeLimit) break;
     }
     return [...seen.values()];
   }

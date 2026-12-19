@@ -229,5 +229,9 @@ export class OrderService {
 }
 
 export function publicOrder(order: Order): object {
-  return { ...order };
+  const {
+    provider_cost_kobo: _pc, gateway_fee_kobo: _gf, device_id: _d,
+    idempotency_key: _ik, ...rest
+  } = order;
+  return { ...rest };
 }

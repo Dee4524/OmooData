@@ -4,6 +4,7 @@ export class ApiError extends Error {
   status: number;
   code: string;
   messageKey: string;
+  retry_after_seconds?: number;
   constructor(status: number, code: string, messageKey: string) {
     super(t(messageKey));
     this.status = status;
@@ -16,5 +17,6 @@ export const unauthorized = () => new ApiError(401, "UNAUTHORIZED", "error.unaut
 export const notFound = () => new ApiError(404, "NOT_FOUND", "error.not_found");
 
 export function errorBody(err: ApiError, requestId: string): object {
-  return { error: { code: err.code, message_key: err.messageKey, message: err.message, request_id: requestId } };
+  return { error: { code: err.code, message_key: err.messageKey, message: err.message, request_id: requestId,
+    ...(err.retry_after_seconds ? { retry_after_seconds: err.retry_after_seconds } : {}) } };
 }

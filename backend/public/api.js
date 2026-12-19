@@ -5,7 +5,7 @@
 const Api = (() => {
   const params = new URLSearchParams(location.search);
   const MODE = (params.has('mock') || location.protocol === 'file:') ? 'mock' : 'live';
-  const BASE = params.get('api') || '/v1';
+  const BASE = '/v1'; // same-origin only: never accept ?api= (credential theft)
   const NET = { MTN: 'MTN', Airtel: 'AIRTEL', T2: 'T2', Glo: 'GLO' };
   const NET_NAME = { MTN: 'MTN', AIRTEL: 'Airtel', T2: 'T2', GLO: 'Glo' };
   let user = null, walletCache = { balance: 0, coins: 0, cumulative: 0 },
@@ -13,23 +13,36 @@ const Api = (() => {
   const idem = () => 'web-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
   const wait = ms => new Promise(r => setTimeout(r, ms));
 
+  let refreshPromise = null;
+  const pendingKeys = {}; // stable idempotency per intent until success
+  function intentKey(name, payload) { const k = name + ':' + JSON.stringify(payload);
+    if (!pendingKeys[k]) pendingKeys[k] = idem(); return [k, pendingKeys[k]]; }
+  function clearIntent(k) { delete pendingKeys[k]; }
+  async function timedFetch(url, opt) { const c = new AbortController();
+    const t = setTimeout(() => c.abort(), 20000);
+    try { return await fetch(url, { ...opt, signal: c.signal }); } finally { clearTimeout(t); } }
   async function live(path, opt = {}, retry = true) {
     let r;
-    try { r = await fetch(BASE + path, {
+    try { r = await timedFetch(BASE + path, {
       ...opt,
       headers: { 'content-type': 'application/json',
         ...(localStorage.omd_access ? { authorization: 'Bearer ' + localStorage.omd_access } : {}),
         ...(opt.headers || {}) },
-    }); } catch { throw new Error('No connection to OmooData. Check your internet and try again — nothing was charged.'); }
+    }); } catch { const e = new Error('No connection to OmooData. Check your internet and check Orders before retrying — a purchase may already have gone through.');
+      e.network = true; throw e; }
     const data = await r.json().catch(() => ({}));
     if (r.status === 401 && retry && localStorage.omd_refresh && !path.startsWith('/auth/')) {
-      const rr = await fetch(BASE + '/auth/refresh', { method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ refresh_token: localStorage.omd_refresh }) });
-      if (rr.ok) { const t = (await rr.json()).tokens; saveTokens(t); return live(path, opt, false); }
+      if (!refreshPromise) refreshPromise = (async () => {
+        try { const rr = await timedFetch(BASE + '/auth/refresh', { method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ refresh_token: localStorage.omd_refresh }) });
+          if (rr.ok) { saveTokens((await rr.json()).tokens); return true; } } catch {}
+        return false; })().finally(() => { refreshPromise = null; });
+      if (await refreshPromise) return live(path, opt, false);
       localStorage.removeItem('omd_access'); localStorage.removeItem('omd_refresh');
     }
-    if (!r.ok) throw new Error(data.error?.message || data.error?.code || ('HTTP ' + r.status));
+    if (!r.ok) { const e = new Error(data.error?.message || data.error?.code || ('HTTP ' + r.status));
+      e.status = r.status; throw e; }
     return data;
   }
   const post = (path, body) => live(path, { method: 'POST', body: JSON.stringify(body || {}) });
@@ -51,53 +64,54 @@ const Api = (() => {
     sub: p.kind === 'airtime' ? 'Airtime' : (p.validity_days + ' days · ' + p.plan_type),
     price: p.price_kobo / 100, network: NET_NAME[p.network] || p.network, raw: p });
   const mapOrder = o => ({ id: o.id, ref: 'OMD-' + o.id.slice(0, 8).toUpperCase(),
-    network: NET_NAME[o.network] || o.network, plan: o.plan_id, phone: o.recipient_phone,
+    network: NET_NAME[o.network] || o.network, plan: o.plan_name || o.plan_id, phone: o.recipient_phone,
     amount: o.price_kobo / 100, status: o.status, cashback: (o.cashback_kobo || 0) / 100,
     at: new Date(o.created_at).toLocaleString('en-NG'), raw: o });
 
   async function refresh() {
     if (MODE === 'mock') { walletCache = { balance: mWallet/100, coins: mCoins, cumulative: mCum/100 };
       ordersCache = mOrders; return; }
-    const [w, r, o, plans, ben] = await Promise.all([
+    const [w, r, o, plans, ben] = await Promise.allSettled([
       live('/wallet'), live('/rewards'), live('/orders'),
       live('/catalogue/plans'), live('/beneficiaries')]);
-    rewardsCache = r.rewards;
-    walletCache = { balance: w.wallet.wallet_balance_kobo / 100,
-      coins: w.wallet.coins_balance,
-      cumulative: (r.rewards.checkin?.cumulative_delivered_kobo || 0) / 100 };
-    ordersCache = o.orders.map(mapOrder);
-    plansCache = {};
-    plans.plans.forEach(p => { const k = (NET_NAME[p.network] || p.network) + ':' + p.kind;
-      (plansCache[k] = plansCache[k] || []).push(mapPlan(p)); });
-    beneficiariesCache = ben.beneficiaries;
+    const val = x => x.status === 'fulfilled' ? x.value : null;
+    if (val(r)) rewardsCache = r.value.rewards;
+    if (val(w)) walletCache = { balance: w.value.wallet.wallet_balance_kobo / 100,
+      coins: w.value.wallet.coins_balance,
+      cumulative: (rewardsCache?.checkin?.cumulative_delivered_kobo || 0) / 100 };
+    if (val(plans)) { plansCache = {};
+      plans.value.plans.forEach(p => { const k = (NET_NAME[p.network] || p.network) + ':' + p.kind;
+        (plansCache[k] = plansCache[k] || []).push(mapPlan(p)); }); }
+    if (val(o)) ordersCache = o.value.orders.map(mapOrder);
+    if (val(ben)) beneficiariesCache = ben.value.beneficiaries;
   }
 
   return {
     mode: MODE, refresh,
     async signup(name, id, pw) {
       if (MODE === 'mock') { await wait(200); user = { name: name || 'Ahmed' }; await refresh(); return user; }
-      const body = { name, password: pw, ...(isEmail(id) ? { email: id } : { phone: id }) };
+      const body = { name: (name||'').trim(), password: pw, ...(isEmail(id.trim()) ? { email: id.trim() } : { phone: id.trim() }) };
       const d = await post('/auth/signup', body); saveTokens(d.tokens); user = d.user;
       await refresh(); return user;
     },
     async login(id, pw) {
       if (MODE === 'mock') { await wait(200); user = { name: 'Ahmed' }; await refresh(); return user; }
-      const d = await post('/auth/login', { identifier: id, password: pw });
+      const d = await post('/auth/login', { identifier: id.trim(), password: pw });
       saveTokens(d.tokens); user = d.user; await refresh(); return user;
     },
     async restore() { // reload: reuse persisted tokens, refresh if access expired
       if (MODE === 'mock') return null;
       if (!localStorage.omd_access && !localStorage.omd_refresh) return null;
       try { const d = await live('/me'); user = d.user; await refresh(); return user; }
-      catch { clearTokens(); user = null; return null; }
+      catch (e) { if (e.status === 401) { clearTokens(); user = null; } return null; }
     },
     async logout() { if (MODE === 'live' && localStorage.omd_refresh)
         await post('/auth/logout', { refresh_token: localStorage.omd_refresh }).catch(() => {});
       localStorage.removeItem('omd_access'); localStorage.removeItem('omd_refresh'); },
-    async requestReset(id) { if (MODE === 'live') return post('/auth/password-recovery/request', { identifier: id }); },
+    async requestReset(id) { if (MODE === 'live') return post('/auth/password-recovery/request', { identifier: id.trim() }); },
     async reset(id, otp, pw) {
       if (MODE === 'mock') { if (otp !== '123456') throw new Error('Wrong code (demo: 123456)'); return true; }
-      return post('/auth/password-recovery/reset', { identifier: id, otp, new_password: pw });
+      return post('/auth/password-recovery/reset', { identifier: id.trim(), otp: (otp||'').trim(), new_password: pw });
     },
     plans(net, kind) {
       if (MODE === 'live') return plansCache[net + ':' + kind] || [];
@@ -114,10 +128,11 @@ const Api = (() => {
     rewards() { return rewardsCache; },
     async topup(n) { // naira; live = test-mode gateway initialise + simulate-success
       if (MODE === 'mock') { mWallet += n * 100; await refresh(); return walletCache; }
+      const [ik, key] = intentKey('topup', n);
       const d = await post('/wallet/topup', { amount_kobo: n * 100, payment_method: 'card',
-        idempotency_key: idem() });
+        idempotency_key: key });
       await post('/payments/' + encodeURIComponent(d.payment.reference) + '/mock/simulate-success', {});
-      await refresh(); return walletCache;
+      clearIntent(ik); await refresh(); return walletCache;
     },
     async buy(net, plan, phone, pay) {
       if (!plan || !plan.id) throw new Error('No plan selected. Pick a plan first.');
@@ -130,14 +145,15 @@ const Api = (() => {
           plan: plan.label+' · '+plan.sub, phone, amount: plan.price, status:'delivered',
           cashback: Math.round(plan.price*rate), at:'Just now' };
         mOrders.unshift(o); mCum += plan.price*100; await refresh(); return o; }
+      const [ik, key] = intentKey('buy', [plan.id, phone, pay]);
       const d = await post('/orders', { plan_id: plan.id, recipient_phone: phone,
-        payment_method: pay === 'wallet' ? 'wallet' : 'card', idempotency_key: idem() });
+        payment_method: pay === 'wallet' ? 'wallet' : 'card', idempotency_key: key });
       let order = d.order;
       if (order.status === 'awaiting_payment' && d.payment) { // test-mode mock gateway
         const s = await post('/payments/' + encodeURIComponent(d.payment.reference) + '/mock/simulate-success', {});
         if (s.order) order = s.order;
       }
-      await refresh();
+      clearIntent(ik); await refresh();
       const mapped = mapOrder(order);
       mapped.plan = plan.label + ' · ' + plan.sub;
       return mapped;
@@ -146,14 +162,14 @@ const Api = (() => {
     async tracker(id) { if (MODE === 'mock' || !id) return null; return live('/orders/' + id); },
     async checkin() {
       if (MODE === 'mock') { if (mCum < 1000000) throw new Error('Check-in unlocks after ₦10,000 purchases.');
-        mCoins += 10; await refresh(); return mCoins; }
-      const d = await post('/rewards/check-in', { idempotency_key: idem() });
+        if (this._mockChecked === new Date().toDateString()) throw new Error('Already checked in today.'); this._mockChecked = new Date().toDateString(); mCoins += 10; await refresh(); return mCoins; }
+      const [ik,key]=intentKey('checkin',new Date().toDateString()); const d = await post('/rewards/check-in', { idempotency_key: key }); clearIntent(ik);
       await refresh(); return d.rewards.coins_balance;
     },
     async redeem() {
       if (MODE === 'mock') { if (mCoins < 1000) throw new Error('Need 1,000 coins. You have ' + mCoins);
         mCoins -= 1000; mWallet += 5000; await refresh(); return walletCache; }
-      await post('/rewards/redeem', { coins: 1000, idempotency_key: idem() });
+      const [ik,key]=intentKey('redeem',1000); await post('/rewards/redeem', { coins: 1000, idempotency_key: key }); clearIntent(ik);
       await refresh(); return walletCache;
     },
     beneficiaries() { return beneficiariesCache; },
@@ -171,7 +187,7 @@ const Api = (() => {
       this._lastFamily = { circleId: circle.id, totalGb, quote: d.quote };
       return d.quote.lines.map(l => ({ name: l.name, network: NET_NAME[l.network] || l.network,
         pct: l.percent, gb: (l.delivered_mb/1024).toFixed(1),
-        plan: l.items.map(i => i.plan_id).join(' + ') || '—',
+        plan: l.items.map(i => i.plan_name || i.plan_id).join(' + ') || '—',
         price: l.cost_kobo/100, cashback: l.cashback_kobo/100,
         leftover: d.quote.leftover_kobo/100, total: d.quote.total_cost_kobo/100 }));
     },
@@ -185,14 +201,20 @@ const Api = (() => {
     },
     async familyGift() {
       if (MODE === 'mock' || !this._lastFamily) return null;
+      const [ik, key] = intentKey('family', [this._lastFamily.circleId, this._lastFamily.totalGb]);
       const d = await post('/family/circles/' + this._lastFamily.circleId + '/gift',
-        { total_mb: Math.round(this._lastFamily.totalGb * 1024), idempotency_key: idem() });
+        { total_mb: Math.round(this._lastFamily.totalGb * 1024), idempotency_key: key });
+      clearIntent(ik); this._lastFamily = null;
       await refresh(); return d.gift;
     },
+    async familyCircles() { if (MODE === 'mock') return [];
+      return (await live('/family/circles')).circles; },
     async support(message) {
       if (MODE === 'mock') return null;
+      if (this._ticketId) { const d = await post('/support/tickets/' + this._ticketId + '/reply', { body: message });
+        return d.ticket; }
       const d = await post('/support/tickets', { subject: 'Support chat', body: message, category: 'general' });
-      return d.ticket;
+      this._ticketId = d.ticket.id; return d.ticket;
     },
   };
 })();

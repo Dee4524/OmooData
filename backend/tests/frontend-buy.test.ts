@@ -15,7 +15,8 @@ test("buy handler: no native confirm, visible errors, in-page confirmation", () 
   assert.match(app, /No plan selected/);
   assert.match(app, /valid Nigerian phone number/);
   assert.match(app, /is not enough for/); // wallet pre-check, visible before confirm
-  assert.match(app, /modal\(`Buy \$\{plan\.label\}/); // in-page confirmation
+  assert.match(app, /confirmText=`Buy \$\{plan\.label\}/); // in-page confirmation
+  assert.match(app, /Api\.quote\(net,plan,phone,pay\)/); // server quote before confirm
   assert.match(app, /btn\.disabled=true/);
   assert.match(app, /showReceipt\(o\)/);
   assert.match(app, /catch\(e\)\{const m=/); // errors surfaced, never swallowed

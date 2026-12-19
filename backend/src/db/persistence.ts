@@ -79,7 +79,7 @@ function rebuildDerivedIndexes(s: PersistedServices): void {
   s.family.byIdempotency = new Map([...s.family.gifts.values()]
     .map((g: any) => [`${g.owner_user_id}:${g.idempotency_key}`, g]));
   s.notifications.byDedupe = new Map(
-    s.notifications.items.map((n: any) => [n.dedupe_key, n]));
+    s.notifications.items.map((n: any) => [`${n.user_id}:${n.dedupe_key}`, n]));
 }
 
 /** Write-through saver with optimistic version tracking + flush. */

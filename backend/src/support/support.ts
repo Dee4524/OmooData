@@ -22,8 +22,14 @@ export class SupportService {
   tickets = new Map<string, Ticket>();
   private now: Now;
   private notifications?: NotificationOutbox;
-  constructor(now: Now = () => new Date(), notifications?: NotificationOutbox) {
+  private orderOwnedBy: ((orderId: string, userId: string) => boolean) | null;
+  constructor(
+    now: Now = () => new Date(),
+    notifications?: NotificationOutbox,
+    orderOwnedBy?: (orderId: string, userId: string) => boolean,
+  ) {
     this.now = now; this.notifications = notifications;
+    this.orderOwnedBy = orderOwnedBy ?? null;
   }
   create(userId: string, input: {
     subject?: string; body?: string; category?: string; order_id?: string;
@@ -31,7 +37,13 @@ export class SupportService {
     const subject = (input.subject ?? "").trim().slice(0, 120);
     const body = (input.body ?? "").trim().slice(0, 4000);
     if (!subject || !body) throw badRequest("SUBJECT_AND_BODY_REQUIRED");
-    const category = CATEGORIES.includes(input.category ?? "") ? (input.category as string) : "other";
+    if (input.category !== undefined && !CATEGORIES.includes(input.category)) {
+      throw badRequest("CATEGORY_INVALID");
+    }
+    const category = input.category ?? "other";
+    if (input.order_id && this.orderOwnedBy && !this.orderOwnedBy(input.order_id, userId)) {
+      throw badRequest("ORDER_INVALID");
+    }
     const at = this.now().toISOString();
     const ticket: Ticket = {
       id: crypto.randomUUID(), user_id: userId, subject, category,
@@ -58,6 +70,10 @@ export class SupportService {
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   }
   listAll(status?: string): Ticket[] {
+    if (status !== undefined
+      && !["open", "pending_user", "pending_support", "resolved", "closed"].includes(status)) {
+      throw badRequest("STATUS_INVALID");
+    }
     return [...this.tickets.values()]
       .filter((t) => !status || t.status === status)
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
@@ -90,6 +106,9 @@ export class SupportService {
     }
     // Customers may close/resolve their own; reopening a closed ticket is staff-only.
     if (!isStaff && !["resolved", "closed"].includes(status as string)) {
+      throw new ApiError(403, "FORBIDDEN", "error.forbidden");
+    }
+    if (ticket.status === "closed" && status !== "closed" && !isStaff) {
       throw new ApiError(403, "FORBIDDEN", "error.forbidden");
     }
     ticket.status = status as TicketStatus;

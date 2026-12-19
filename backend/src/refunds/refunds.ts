@@ -99,10 +99,16 @@ export class RefundService {
   /** Resume every incomplete refund (startup / sweep). Crash recovery. */
   async resumePending(): Promise<Refund[]> {
     const done: Refund[] = [];
-    for (const refund of this.refunds.values()) {
+    for (const refund of [...this.refunds.values()]) {
       if (refund.status === "completed") continue;
-      const order = this.orders.get(refund.order_id);
-      done.push(await this.execute(order, refund));
+      try {
+        const order = this.orders.get(refund.order_id);
+        done.push(await this.execute(order, refund));
+      } catch (err) {
+        if (err instanceof Error && err.message.startsWith("SIMULATED_CRASH")) throw err;
+        refund.status = "needs_review"; // retryable next sweep; keep going
+        refund.updated_at = this.now().toISOString();
+      }
     }
     return done;
   }

@@ -255,6 +255,9 @@ export class PaymentService {
 }
 
 export function publicPayment(payment: Payment): object {
-  const { effects_applied: _ignored, ...rest } = payment;
+  const {
+    effects_applied: _ignored, gateway_fee_kobo: _gf,
+    idempotency_key: _ik, ...rest
+  } = payment;
   return { ...rest, test_mode: true };
 }

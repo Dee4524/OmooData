@@ -48,10 +48,22 @@ export class RateLimiter {
     this.now = now;
   }
   get maxBodyBytes(): number { return this.config.maxBodyBytes; }
+  get bucketCount(): number { return this.hits.size; }
+  /** Evict expired buckets; hard-cap size (oldest first) so a flood of
+   *  distinct keys cannot grow the map without bound. */
+  private evict(t: number): void {
+    if (this.hits.size <= 1024) return;
+    for (const [k, b] of this.hits) if (t >= b.resetAt) this.hits.delete(k);
+    while (this.hits.size > 10_000) {
+      const oldest = this.hits.keys().next().value as string;
+      this.hits.delete(oldest);
+    }
+  }
   /** Throws 429 RATE_LIMITED with retry_after_seconds in message detail. */
   check(key: string, isAuthRoute: boolean): { remaining: number; retry_after_seconds: number } {
     const limit = isAuthRoute ? this.config.authMaxPerWindow : this.config.maxPerWindow;
     const t = this.now().getTime();
+    this.evict(t);
     const bucketKey = `${isAuthRoute ? "auth" : "api"}:${key}`;
     let bucket = this.hits.get(bucketKey);
     if (!bucket || t >= bucket.resetAt) {
@@ -62,7 +74,7 @@ export class RateLimiter {
     const retry = Math.max(1, Math.ceil((bucket.resetAt - t) / 1000));
     if (bucket.count > limit) {
       const err = new ApiError(429, "RATE_LIMITED", "error.rate_limited");
-      (err as unknown as Record<string, unknown>).retry_after_seconds = retry;
+      err.retry_after_seconds = retry;
       throw err;
     }
     return { remaining: limit - bucket.count, retry_after_seconds: retry };
