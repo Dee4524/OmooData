@@ -40,6 +40,7 @@ export interface FamilyGift {
   id: string; circle_id: string; owner_user_id: string;
   quote: FamilyQuote; order_ids: string[];
   leftover_credited_kobo: number; status: "completed" | "partial";
+  failure_codes?: string[]; // why items failed (e.g. FRAUD_REVIEW_REQUIRED)
   idempotency_key: string; created_at: string;
   request_fingerprint?: string; // idempotency payload check
 }
@@ -340,6 +341,7 @@ export class FamilyService {
       throw err;
     }
     const orderIds: string[] = [];
+    const failureCodes: string[] = [];
     let releasedKobo = 0; // actually moved prepaid -> wallet for items
     let partial = false;
     for (const line of quote.lines) {
@@ -366,8 +368,10 @@ export class FamilyService {
             });
             orderIds.push(result.order.id);
             if (result.order.status !== "delivered") partial = true;
-          } catch {
+          } catch (err) {
             partial = true; // released amount stays in wallet; gift is partial
+            const code = (err as { code?: string })?.code ?? "CHECKOUT_FAILED";
+            if (!failureCodes.includes(code)) failureCodes.push(code);
             const orphan = this.checkout.orderByIdempotency?.(ownerId, orderKey);
             if (orphan && !orderIds.includes(orphan.id)) orderIds.push(orphan.id);
           }
@@ -399,7 +403,7 @@ export class FamilyService {
     const gift: FamilyGift = {
       id: giftId, circle_id: circle.id, owner_user_id: ownerId, quote,
       order_ids: orderIds, leftover_credited_kobo: leftoverCredited,
-      status: partial ? "partial" : "completed",
+      status: partial ? "partial" : "completed", failure_codes: failureCodes,
       idempotency_key: input.idempotency_key, created_at: this.now().toISOString(),
       request_fingerprint: fingerprint,
     };

@@ -1,4 +1,4 @@
-const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],fmt=n=>'₦'+Number(n||0).toLocaleString(undefined,{maximumFractionDigits:2});
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],fmt=n=>{const v=Number(n||0);return '₦'+v.toLocaleString(undefined,{minimumFractionDigits:Number.isInteger(v)?0:2,maximumFractionDigits:2})};
 const fmt2=n=>'₦'+Number(n||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const STATUS={delivered:'✓ Delivered',awaiting_payment:'⏳ Awaiting payment',paid:'Paid — processing',processing:'Processing…',created:'Created',failed:'✗ Failed',refund_initiated:'↩ Refund initiated',refunded:'↩ Refunded',needs_review:'Under review'};
@@ -49,14 +49,15 @@ function customAirtimePlan(){const el=$('#airtimeAmt');if(!el||kind!=='airtime')
  return {id:NET_SLUG[net]+'-airtime-custom-'+amt,label:'₦'+amt.toLocaleString(),sub:'Airtime',price:amt}}
 function renderPlans(){const box=$('#customAirtime');if(box)box.hidden=kind!=='airtime';
  const ps=Api.plans(net,kind);const custom=customAirtimePlan();
- plan=custom&&!custom.invalid?custom:(ps.find(p=>plan&&p.id===plan.id)||ps[0]||null);
+ plan=custom?(custom.invalid?null:custom):(ps.find(p=>plan&&p.id===plan.id)||(kind==='data'?ps[0]:null)||null);
  if(!ps.length){$('#plans').innerHTML='<p class="muted">No plans loaded for '+esc(net)+' yet. Check connection and reopen.</p>';$('#cashback').textContent='';return}
  $('#plans').innerHTML=ps.map((p,i)=>`<button class="plan ${plan&&p.id===plan.id?'on':''}" data-i="${i}"><b>${esc(p.label)}</b><span>${esc(p.sub)}</span><br>${fmt(p.price)}</button>`).join('');
  $$('.plan').forEach(b=>b.onclick=()=>{const ai=$('#airtimeAmt');if(ai)ai.value='';plan=ps[+b.dataset.i];$$('.plan').forEach(x=>x.classList.toggle('on',x===b));cash();buyMsg('Selected '+plan.label+' '+netLabel(net)+' — '+fmt(plan.price))});cash()}
 function cash(){const pw=$('#payWallet'),pc=$('#payCard');
  if(pw)pw.textContent=net==='Glo'?'Wallet · no cashback':'Wallet · 1% back';
  if(pc)pc.textContent=net==='Glo'?'Card/Transfer · no cashback':'Card/Transfer · 0.5% back';
- if(!plan){$('#cashback').textContent='';return}
+ const ca=customAirtimePlan();if(ca&&ca.invalid){$('#cashback').textContent='Airtime amount must be ₦50–₦10,000.';return}
+ if(!plan){$('#cashback').textContent=kind==='airtime'?'Pick an amount or type your own (₦50–₦10,000).':'';return}
  const r=net==='Glo'?0:pay==='wallet'?.01:.005;
  $('#cashback').textContent=net==='Glo'?'Glo: no cashback on wallet or card':`Cashback ${fmt2(plan.price*r)} (${pay==='wallet'?'1% wallet':'0.5% card/transfer'}) on delivery · balance code ${BALCODE[net]||''}`}
 $$('#kind button').forEach(b=>b.onclick=()=>{kind=b.dataset.k;buyMsg('');$$('#kind button').forEach(x=>x.classList.toggle('on',x===b));renderPlans()});
@@ -126,7 +127,7 @@ $('#famQuote').onclick=async()=>{const totalPct=fam.reduce((a,m)=>a+m.pct,0);
  +`<p><b>Total ${fmt(sum)}</b> from wallet · delivered ${esc(q[0]&&q[0].totalDeliveredGb||'')}GB · cashback ${fmt2(q.reduce((a,m)=>a+m.cashback,0))} (Glo excluded). Closest official plans, so delivered may differ from target.</p><button class="primary" id="famGift">Gift all — ${fmt(sum)}</button>`};
 document.addEventListener('click',async e=>{if(e.target.id==='famGift'&&!e.target.disabled){e.target.disabled=true;
  try{const g=await Api.familyGift();render();
-  modal(!g?'Demo: family gifts sent (mock).':g.status==='partial'?'Some family gifts went through; check Orders. Leftover: '+fmt((g.leftover_credited_kobo||0)/100):'Family gifts sent. Leftover returned: '+fmt((g.leftover_credited_kobo||0)/100))}
+  modal(!g?'Demo: family gifts sent (mock).':g.status==='partial'&&!(g.order_ids&&g.order_ids.length)?'Family gift could not go through right now — no money was spent. Please try again later or contact support.':g.status==='partial'?'Some family gifts went through; check Orders. Leftover: '+fmt((g.leftover_credited_kobo||0)/100):'Family gifts sent. Leftover returned: '+fmt((g.leftover_credited_kobo||0)/100))}
  catch(err){modal(err.message);e.target.disabled=false}}});
 $('#checkin').onclick=async e=>{e.target.disabled=true;try{modal('Checked in! Coins: '+await Api.checkin());renderWallet()}catch(e){modal(e.message)}finally{e.target.disabled=false}};
 $('#redeem').onclick=async e=>{e.target.disabled=true;try{await Api.redeem();renderWallet();modal('₦50 added to wallet.')}catch(e){modal(e.message)}};
