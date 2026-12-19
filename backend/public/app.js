@@ -1,11 +1,12 @@
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],fmt=n=>'₦'+n.toLocaleString();
 let mode='login',net='MTN',kind='data',pay='wallet',plan=null,showBal=true,fam=[{name:'Mum',phone:'08031234567',network:'MTN',pct:40},{name:'Brother',phone:'08021234567',network:'Airtel',pct:30},{name:'Sister',phone:'08051234567',network:'Glo',pct:30}];
-const modal=t=>{$('#modalText').textContent=t;$('#modal').hidden=false};$('#modalOk').onclick=()=>$('#modal').hidden=true;
+const modal=t=>{const msg=String(t||'').trim();if(!msg)return;$('#modalText').textContent=msg;$('#modal').hidden=false};$('#modalOk').onclick=()=>$('#modal').hidden=true;
 document.addEventListener('click',e=>{if(e.target.classList.contains('info'))modal(e.target.dataset.info)});
 function setMode(m){mode=m;$('#tabLogin').classList.toggle('on',m==='login');$('#tabSignup').classList.toggle('on',m==='signup');$('#nameWrap').hidden=m==='login';$('#authBtn').textContent=m==='login'?'Log in':'Create account'}
 $('#tabLogin').onclick=()=>setMode('login');$('#tabSignup').onclick=()=>setMode('signup');
-$('#authForm').onsubmit=async e=>{e.preventDefault();try{const u=mode==='login'?await Api.login($('#id').value,$('#pw').value):await Api.signup($('#name').value,$('#id').value,$('#pw').value);
- $('#hello').textContent='Hi, '+u.name;$('#auth').hidden=true;$('#app').hidden=false;render()}catch(err){$('#authMsg').textContent=err.message}};
+function showApp(u){$('#hello').textContent='Hi, '+(u&&u.name?u.name:'there');$('#auth').hidden=true;$('#app').hidden=false;$('#modal').hidden=true;render()}
+$('#authForm').onsubmit=async e=>{e.preventDefault();$('#authMsg').textContent='';try{const u=mode==='login'?await Api.login($('#id').value,$('#pw').value):await Api.signup($('#name').value,$('#id').value,$('#pw').value);
+ showApp(u)}catch(err){$('#authMsg').textContent=err.message||'Something went wrong. Try again.'}};
 $('#forgot').onclick=async()=>{$('#otpForm').hidden=!$('#otpForm').hidden;try{await Api.requestReset($('#id').value)}catch(e){}$('#authMsg').textContent='Recovery code sent. OTP is only for password recovery.'};
 $('#otpForm').onsubmit=async e=>{e.preventDefault();try{await Api.reset($('#id').value,$('#otp').value,$('#newpw').value);modal('Password reset. Log in with new password.');$('#otpForm').hidden=true}catch(err){modal(err.message)}};
 $('#logout').onclick=async()=>{await Api.logout();location.reload()};
@@ -54,3 +55,4 @@ document.body.dataset.theme=localStorage.theme||'bright';
 function render(){renderWallet();renderNets();renderPlans();renderOrders();renderFam()}
 
 $('#modeLabel').textContent=Api.mode==='live'?'Connected to backend (test mode — no real money)':'Demo — mock data, no real money';
+(async()=>{try{const u=await Api.restore();if(u)showApp(u)}catch(e){}})();

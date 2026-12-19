@@ -26,13 +26,17 @@ const Api = (() => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ refresh_token: localStorage.omd_refresh }) });
       if (rr.ok) { const t = (await rr.json()).tokens; saveTokens(t); return live(path, opt, false); }
+      localStorage.removeItem('omd_access'); localStorage.removeItem('omd_refresh');
     }
     if (!r.ok) throw new Error(data.error?.message || data.error?.code || ('HTTP ' + r.status));
     return data;
   }
   const post = (path, body) => live(path, { method: 'POST', body: JSON.stringify(body || {}) });
-  function saveTokens(t) { if (!t) return;
-    localStorage.omd_access = t.access_token; localStorage.omd_refresh = t.refresh_token; }
+  function saveTokens(t) { if (!t || !t.access_token || !t.refresh_token) return;
+    localStorage.setItem('omd_access', t.access_token);
+    localStorage.setItem('omd_refresh', t.refresh_token); }
+  function clearTokens() { localStorage.removeItem('omd_access');
+    localStorage.removeItem('omd_refresh'); }
   const isEmail = id => id.includes('@');
 
   // ---- mock state (fallback only) ----
@@ -79,6 +83,12 @@ const Api = (() => {
       if (MODE === 'mock') { await wait(200); user = { name: 'Ahmed' }; await refresh(); return user; }
       const d = await post('/auth/login', { identifier: id, password: pw });
       saveTokens(d.tokens); user = d.user; await refresh(); return user;
+    },
+    async restore() { // reload: reuse persisted tokens, refresh if access expired
+      if (MODE === 'mock') return null;
+      if (!localStorage.omd_access && !localStorage.omd_refresh) return null;
+      try { const d = await live('/me'); user = d.user; await refresh(); return user; }
+      catch { clearTokens(); user = null; return null; }
     },
     async logout() { if (MODE === 'live' && localStorage.omd_refresh)
         await post('/auth/logout', { refresh_token: localStorage.omd_refresh }).catch(() => {});
