@@ -222,7 +222,7 @@ const Api = (() => {
       if (MODE === 'mock') return null;
       if (this._ticketId) { const d = await post('/support/tickets/' + this._ticketId + '/reply', { body: message });
         return d.ticket; }
-      const d = await post('/support/tickets', { subject: 'Support chat', body: message, category: 'general' });
+      const d = await post('/support/tickets', { subject: 'Support chat', body: message, category: 'other' });
       this._ticketId = d.ticket.id; return d.ticket;
     },
   };
